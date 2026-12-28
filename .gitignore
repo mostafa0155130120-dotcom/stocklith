@@ -1,0 +1,16 @@
+data/
+runtime/
+node_modules/
+*.gz
+*.xlsx
+*.db
+*.key
+*.npz
+*.woff2
+__pycache__/
+web/app.js*
+*.log
+.env*
+*.jpg
+*.png
+*.wav

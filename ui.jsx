@@ -1,0 +1,1337 @@
+import { Order, barcode } from "./Order";
+import {
+  Receipt,
+  ScanBarcode,
+  ShoppingCart,
+  SunMoon,
+  Type,
+  Volume2,
+} from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
+import React, { useEffect, useState, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Crown,
+  Search,
+  ChevronLeft,
+  House,
+  Boxes,
+  MessageCircle,
+  History,
+  Settings,
+  TriangleAlert,
+  Star,
+  Plus,
+  Minus,
+  Camera,
+  Mic,
+  Send,
+  ArrowRight,
+  Disc,
+  Lightbulb,
+  Filter,
+  Car,
+  Wind,
+  Zap,
+  Cog,
+  Wrench,
+  Layers,
+  Archive,
+  Undo2,
+  Heart,
+  SquarePen,
+  X,
+  Clock,
+  ChevronDown,
+  Check,
+  Lock,
+  Trash2,
+  Copy,
+} from "lucide-react";
+const mobile = location.port !== "18641" && location.port !== "18643";
+const tabs = [
+  "الرئيسية",
+  "قطع الغيار",
+  "المَلِك",
+  "النواقص",
+  "سجل التعديلات",
+  "الإعدادات",
+  "الفواتير والبيع",
+];
+const icons = [
+  House,
+  Boxes,
+  MessageCircle,
+  TriangleAlert,
+  History,
+  Settings,
+  Receipt,
+];
+const categories = {
+  الدبرياج: Disc,
+  الإضاءة: Lightbulb,
+  الفرامل: Disc,
+  الفلاتر: Filter,
+  العفشة: Wrench,
+  الفتيس: Cog,
+  "الصاج والهيكل": Car,
+  الكهرباء: Zap,
+  التبريد: Wind,
+};
+const money = (p) =>
+  p ? Number(p).toLocaleString("en-US") + " ج" : "بدون سعر";
+const name = (x) =>
+  [x.name || "بدون اسم", x.brand, x.code].filter(Boolean).join(" • ");
+async function api(path, data) {
+  let r = await fetch(
+    "/api/" + path,
+    data === undefined
+      ? {}
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: data instanceof File ? data : JSON.stringify(data),
+        },
+  );
+  let value = await r.json();
+  if (!r.ok) throw Error(value.detail || "راجع العملية");
+  return value;
+}
+function photo(file, cb) {
+  if (!file) return;
+  const pic = new Image();
+  pic.onload = () => {
+    let canvas = document.createElement("canvas"),
+      scale = Math.min(1, 900 / pic.width);
+    canvas.width = pic.width * scale;
+    canvas.height = pic.height * scale;
+    canvas.getContext("2d").drawImage(pic, 0, 0, canvas.width, canvas.height);
+    cb(canvas.toDataURL("image/jpeg", 0.81));
+    URL.revokeObjectURL(pic.src);
+  };
+  pic.src = URL.createObjectURL(file);
+}
+function App() {
+  const [order, O] = useState({ kind: "توريد", rows: [] }),
+    [related, Y] = useState([]),
+    [speak, VV] = useState(false);
+  const [savedOrder, arrange] = useState(
+    JSON.parse(localStorage.categories || "[]"),
+  );
+  const [compact, group] = useState(false);
+  function quick(kind = "توريد", rows = []) {
+    O({ kind, rows });
+    go(6);
+  }
+  function theme(key) {
+    localStorage[key] = document.body.classList.toggle(key) ? "on" : "off";
+  }
+  const [link, setLink] = useState(""),
+    [recording, setRecording] = useState(false),
+    [decoding, setDecoding] = useState(false);
+  const recorder = useRef(),
+    approval = useRef(null);
+  const [undoEvent, UE] = useState(null);
+  const [tab, T] = useState(0),
+    [info, I] = useState(null),
+    [results, R] = useState({ items: [] }),
+    [filters, F] = useState({}),
+    [dialog, D] = useState(null),
+    [notice, N] = useState(""),
+    [line, L] = useState(""),
+    [messages, M] = useState([]),
+    [busy, B] = useState(false),
+    [saving, S] = useState(false),
+    [locked, K] = useState(false),
+    [recent, U] = useState(JSON.parse(localStorage.recent || "[]")),
+    [all, A] = useState(false);
+  const bottom = useRef(),
+    timer = useRef(),
+    context = useRef([]),
+    seq = useRef(0);
+  useEffect(() => {
+    for (const key of ["darkMode", "largeMode"])
+      document.body.classList.toggle(key, localStorage[key] === "on");
+    const shortcuts = (e) => {
+      if (e.key === "Escape") D(null);
+      if (e.ctrlKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        go(1);
+        setTimeout(() => document.querySelector(".search input")?.focus(), 100);
+      }
+    };
+    window.addEventListener("keydown", shortcuts);
+    return () => window.removeEventListener("keydown", shortcuts);
+  }, []);
+  useEffect(() => {
+    if (!info || locked) return;
+    const timer = setInterval(async () => {
+      try {
+        const [n, m] = await api("version");
+        if (m !== (info.history[0]?.id || 0) || n !== info.embeddings)
+          refresh();
+      } catch {}
+    }, 4500);
+    return () => clearInterval(timer);
+  }, [info, locked]);
+  function notify(text) {
+    N(text);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => N(""), 5200);
+  }
+  async function refresh(first = false) {
+    try {
+      let i = await api("info");
+      I(i);
+      K(false);
+      if (first) {
+        M(i.chats);
+        context.current = i.chats.at(-1)?.ids || [];
+      }
+    } catch (e) {
+      if (e.message === "اكتب كلمة المرور") K(true);
+      else notify(e.message);
+    }
+  }
+  useEffect(() => {
+    async function start() {
+      const ticket = location.hash.split("#pair=")[1];
+      if (ticket) {
+        history.replaceState(null, "", "/");
+        await api("pair", { ticket });
+      }
+      await refresh(true);
+    }
+    start().catch((e) => notify(e.message));
+  }, []);
+  useEffect(() => {
+    if (!info) return;
+    const id = ++seq.current;
+    const t = setTimeout(
+      () =>
+        api("search", { ...filters, limit: tab === 0 ? 6 : 25 })
+          .then((res) => {
+            if (id === seq.current) R(res);
+          })
+          .catch((e) => notify(e.message)),
+      140,
+    );
+    return () => clearTimeout(t);
+  }, [filters, info, tab]);
+  useEffect(() => {
+    bottom.current?.scrollIntoView({ block: "end" });
+  }, [messages, tab, busy]);
+  function go(t, f = {}) {
+    T(t);
+    F(t === 3 ? { mode: "ناقص" } : f);
+    D(null);
+    window.scrollTo(0, 0);
+  }
+  function update(changes) {
+    F({ ...filters, ...changes, offset: 0 });
+  }
+  function open(x) {
+    Y([]);
+    api("related", { id: x.id })
+      .then(Y)
+      .catch(() => Y([]));
+    approval.current = null;
+    context.current = [x.id];
+    let arr = [x.id, ...recent.filter((id) => id !== x.id)].slice(0, 12);
+    localStorage.recent = JSON.stringify(arr);
+    U(arr);
+    D({ detail: x });
+  }
+  async function save(x, op, data = {}) {
+    if (saving) return;
+    S(true);
+    try {
+      let e = await api("change", { id: x?.id, rev: x?.rev, op, ...data });
+      UE(e);
+      D(null);
+      notify(
+        "تم " + op + " • " + e.after.name + " • الرصيد " + (e.after.qty ?? "؟"),
+      );
+      context.current = [e.after.id];
+      approval.current = null;
+      M((prev) =>
+        prev.map((m) => ({
+          ...m,
+          items: m.items?.map((p) => (p.id === e.after.id ? e.after : p)),
+        })),
+      );
+      await refresh();
+    } catch (e) {
+      alert(e.message);
+      refresh();
+    } finally {
+      S(false);
+    }
+  }
+  function undo(e) {
+    if (e?.group) {
+      if (confirm("ترجع العملية بالكامل؟"))
+        api("revert", { group: e.group })
+          .then(() => refresh())
+          .catch((err) => notify(err.message));
+      return;
+    }
+    if (e && confirm("ترجع حركة " + e.op + " على " + name(e.after) + "؟"))
+      save(e.after, "تراجع", { event: e.id });
+  }
+  async function ask(text) {
+    if (busy || !text.trim()) return;
+    L("");
+    B(true);
+    M((prev) => [...prev, { text }]);
+    try {
+      const m = await api("chat", {
+        text,
+        context: context.current,
+        token: approval.current,
+      });
+      approval.current = m.token || null;
+      if (m.changed) await refresh();
+      if (m.batch) quick("أوامر", m.batch);
+      if (speak) read(m.answer);
+      context.current = m.ids;
+      M((prev) => [...prev.slice(0, -1), m]);
+      if (m.op === "إضافة") D({ edit: m.draft });
+    } catch (e) {
+      notify(e.message);
+    } finally {
+      B(false);
+    }
+  }
+  function read(text) {
+    const voice = new SpeechSynthesisUtterance(text);
+    voice.lang = "ar-EG";
+    voice.voice =
+      speechSynthesis.getVoices().find((v) => v.lang === "ar-EG") || null;
+    speechSynthesis.cancel();
+    speechSynthesis.speak(voice);
+  }
+  function choose(x, m) {
+    if (m.op === "اسم") {
+      open(x);
+      return;
+    }
+    if (["زيادة", "خصم", "سعر"].includes(m.op))
+      D({ change: x, op: m.op, n: m.n, price: m.price });
+    else open(x);
+  }
+  async function voice() {
+    if (recording) {
+      recorder.current.stop();
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia)
+      return notify("سجّل من الكمبيوتر أو استخدم ميكروفون لوحة المفاتيح");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      const chunks = [];
+      rec.ondataavailable = (e) => chunks.push(e.data);
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        setRecording(false);
+        setDecoding(true);
+        const decoder = new AudioContext();
+        try {
+          const audio = await decoder.decodeAudioData(
+            await new Blob(chunks).arrayBuffer(),
+          );
+          const ctx = new OfflineAudioContext(
+            1,
+            Math.ceil(audio.duration * 16000),
+            16000,
+          );
+          const source = ctx.createBufferSource();
+          source.buffer = audio;
+          source.connect(ctx.destination);
+          source.start();
+          const samples = (await ctx.startRendering()).getChannelData(0);
+          const buffer = new ArrayBuffer(44 + samples.length * 2);
+          const out = new DataView(buffer);
+          function write(at, word) {
+            [...word].forEach((c, i) => out.setUint8(at + i, c.charCodeAt(0)));
+          }
+          write(0, "RIFF");
+          write(8, "WAVEfmt ");
+          write(36, "data");
+          for (const [at, v] of [
+            [4, buffer.byteLength - 8],
+            [16, 16],
+            [24, 16000],
+            [28, 32000],
+            [40, buffer.byteLength - 44],
+          ])
+            out.setUint32(at, v, true);
+          for (const [at, v] of [
+            [20, 1],
+            [22, 1],
+            [32, 2],
+            [34, 16],
+          ])
+            out.setUint16(at, v, true);
+          samples.forEach((v, i) =>
+            out.setInt16(
+              44 + 2 * i,
+              Math.max(-1, Math.min(1, v)) * 32767,
+              true,
+            ),
+          );
+          const result = await api(
+            "voice",
+            new File([buffer], "audio.wav", { type: "audio/wav" }),
+          );
+          L(result.text);
+          notify("راجع الكلام قبل الإرسال");
+        } catch {
+          notify("مسمعتش كويس، جرب تاني");
+        } finally {
+          decoder.close();
+          setDecoding(false);
+        }
+      };
+      recorder.current = rec;
+      rec.start();
+      setRecording(true);
+      setTimeout(() => {
+        if (rec.state === "recording") rec.stop();
+      }, 25000);
+    } catch {
+      notify("فعّل إذن الميكروفون من المتصفح");
+    }
+  }
+  async function pair() {
+    try {
+      const data = await api("mobile", { start: !link });
+      setLink(data.link || "");
+    } catch (e) {
+      notify(e.message);
+    }
+  }
+  async function upload(file, mode) {
+    if (!file) return;
+    if (
+      mode === "restore" &&
+      !confirm("استبدال البيانات الحالية بالنسخة؟ هتتحفظ نسخة قبل الاسترجاع.")
+    )
+      return;
+    try {
+      notify("جاري قراءة الملف…");
+      let r = await api("upload/" + mode, file);
+      N("");
+      if (mode === "restore") {
+        localStorage.removeItem("recent");
+        U([]);
+        await refresh(true);
+        notify("تم الاسترجاع");
+      } else D({ preview: r });
+    } catch (e) {
+      notify(e.message);
+    }
+  }
+  async function login(e) {
+    e.preventDefault();
+    try {
+      await api("login", Object.fromEntries(new FormData(e.target)));
+      refresh(true);
+      notify("تم الحفظ");
+    } catch (e) {
+      alert(e.message);
+    }
+  }
+  const password = (
+    <form onSubmit={login} className="panel stack">
+      <Lock />
+      <h2>ملك الياباني</h2>
+      <input
+        name="password"
+        type="password"
+        placeholder={locked ? "كلمة المرور" : "كلمة المرور الحالية لو موجودة"}
+      />
+      {!locked && (
+        <input
+          name="new"
+          type="password"
+          placeholder="كلمة مرور جديدة"
+          minLength={6}
+          required
+        />
+      )}
+      <button className="green">{locked ? "دخول" : "حفظ كلمة المرور"}</button>
+    </form>
+  );
+  if (locked) return <div className="center">{password}</div>;
+  if (!info)
+    return (
+      <div className="center">
+        {notice ||
+          (mobile ? "امسح كود الربط من الإعدادات" : "بنجهز قطع الغيار…")}
+      </div>
+    );
+  function card(x) {
+    const Icon = categories[x.cat] || Layers;
+    return (
+      <article key={x.id}>
+        <button className="product" onClick={() => open(x)}>
+          {x.photo ? (
+            <img src={x.photo} />
+          ) : (
+            <span className="tile">
+              <Icon />
+            </span>
+          )}
+          <span>
+            <strong>{x.name || "اسم ناقص"}</strong>
+            <small>
+              {x.brand} {x.code || "#" + x.id}{" "}
+              {x.semantic
+                ? " • قريب في المعنى"
+                : x.similar
+                  ? " • اسم مشابه"
+                  : ""}{" "}
+              {x.place ? " • " + x.place : ""}
+            </small>
+          </span>
+        </button>
+        <b>{money(x.price)}</b>
+        <span className={"pill " + (!x.qty ? "empty" : x.qty < 3 ? "low" : "")}>
+          {x.qty == null ? "مراجعة" : x.qty === 0 ? "نفد" : x.qty + " متاح"}
+        </span>
+        <div className="flex adjust">
+          <button
+            aria-label="زيادة واحدة"
+            disabled={saving || x.qty == null}
+            onClick={() => save(x, "زيادة", { n: 1 })}
+          >
+            <Plus />
+          </button>
+          <b>{x.qty ?? "؟"}</b>
+          <button
+            aria-label="خصم واحدة"
+            disabled={saving || !x.qty}
+            onClick={() => save(x, "خصم", { n: 1 })}
+          >
+            <Minus />
+          </button>
+        </div>
+        <button
+          aria-label="مفضلة"
+          className="plain"
+          onClick={() => save(x, "مفضلة")}
+        >
+          <Star
+            color={x.fav ? "#df930c" : "#889697"}
+            fill={x.fav ? "#ffcb51" : "none"}
+          />
+        </button>
+      </article>
+    );
+  }
+  const search = (
+    <div className="search flex">
+      <Search />
+      <input
+        value={filters.q || ""}
+        onChange={(e) => update({ q: e.target.value })}
+        placeholder="اكتب اسم القطعة أو الكود أو العربية…"
+        onKeyDown={(e) => {
+          if (e.key === "Enter") go(1, filters);
+        }}
+      />
+      {filters.q && (
+        <button className="plain" onClick={() => update({ q: "" })}>
+          <X />
+        </button>
+      )}
+      <label className="camera" title="باركود">
+        <ScanBarcode />
+        <input
+          hidden
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={(e) => barcode(e.target.files[0], (q) => go(1, { q }))}
+        />
+      </label>
+      <label className="camera" title="اقرأ الكود من صورة">
+        <Camera />
+        <input
+          hidden
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={(e) =>
+            photo(e.target.files[0], async (p) => {
+              notify("بقرأ الكود من الصورة…");
+              try {
+                let r = await api("scan", { photo: p });
+                if (r.code) go(1, { q: r.code });
+                notify(r.code || "صوّر الكود بشكل أوضح");
+              } catch (err) {
+                notify(err.message);
+              }
+            })
+          }
+        />
+      </label>
+      <button className="green" onClick={() => go(1, filters)}>
+        بحث
+      </button>
+    </div>
+  );
+  const fields = {
+    name: "اسم القطعة",
+    cat: "القسم",
+    sub: "القسم الفرعي",
+    code: "الكود",
+    brand: "النوع والماركة",
+    origin: "بلد المنشأ",
+    vehicle: "العربية",
+    price: "السعر بالجنيه",
+    qty: "الرصيد",
+    place: "الرف",
+    barcode: "باركود",
+    fits: "عربيات متوافقة مؤكدة",
+    alternatives: "أكواد بديلة بفواصل",
+    alias: "أسماء تانية للبحث",
+    note: "ملاحظات",
+  };
+  function editor(x) {
+    return (
+      <form
+        className="grid"
+        onSubmit={(e) => {
+          e.preventDefault();
+          let item = Object.fromEntries(new FormData(e.target));
+          for (let k of ["price", "qty"])
+            item[k] = item[k] === "" ? null : +item[k];
+          item.photo = x.photo || "";
+          save(x, x.id ? "تعديل" : "إضافة", { item });
+        }}
+      >
+        {Object.entries(fields).map(([k, title]) => (
+          <label key={k} className={k === "name" ? "wide" : ""}>
+            {title}
+            <input
+              type={["price", "qty"].includes(k) ? "number" : "text"}
+              min="0"
+              step={k === "price" ? ".01" : 1}
+              required={["name", "cat"].includes(k)}
+              defaultValue={x[k] ?? ""}
+              name={k}
+              list={"list" + k}
+            />
+            <datalist id={"list" + k}>
+              {(k === "sub"
+                ? [...new Set(Object.values(info.subs).flat())]
+                : info[k]?.slice?.(0, 500) || []
+              ).map((s) => (
+                <option key={s} value={s} />
+              ))}
+            </datalist>
+          </label>
+        ))}
+        <label className="wide">
+          {x.photo ? "تغيير الصورة" : "صورة القطعة"}
+          <input
+            type="file"
+            accept="image/*"
+            onChange={(e) =>
+              photo(e.target.files[0], (p) => D({ edit: { ...x, photo: p } }))
+            }
+          />
+        </label>
+        <button disabled={saving} className="green wide">
+          حفظ
+        </button>
+      </form>
+    );
+  }
+  function modal() {
+    const { detail: x, edit, change, preview, op } = dialog;
+    if (dialog.images)
+      return (
+        <div className="stack">
+          <h2>أقرب صور للتأكد</h2>
+          {dialog.images.map(card)}
+        </div>
+      );
+    if (edit)
+      return (
+        <>
+          <h2>{edit.id ? "تعديل القطعة" : "قطعة جديدة"}</h2>
+          {editor(edit)}
+        </>
+      );
+    if (preview)
+      return (
+        <>
+          <h2>مراجعة الاستيراد</h2>
+          <p>
+            {preview.count} سجل جديد • تجاهلنا {preview.skipped} تكرار محتمل
+          </p>
+          {preview.examples.map((v, i) => (
+            <p key={i}>{name(v)}</p>
+          ))}
+          <button
+            className="green"
+            disabled={!preview.count}
+            onClick={async () => {
+              try {
+                await api("import", { token: preview.token });
+                go(1);
+                refresh();
+                notify("تم الاستيراد");
+              } catch (e) {
+                alert(e.message);
+              }
+            }}
+          >
+            إضافة الجديد فقط
+          </button>
+        </>
+      );
+    if (change)
+      return (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save(change, op, {
+              n: +e.target.elements.amount.value,
+              price: +e.target.elements.cost.value,
+            });
+          }}
+        >
+          <h2>
+            {op} • {name(change)}
+          </h2>
+          <p>
+            الرصيد {change.qty ?? "؟"} • {money(change.price)}
+          </p>
+          <label hidden={op === "سعر"}>
+            الكمية
+            <input
+              name="amount"
+              type="number"
+              required
+              min="1"
+              defaultValue={dialog.n || 1}
+            />
+          </label>
+          <label>
+            سعر جديد لو مطلوب
+            <input
+              name="cost"
+              type="number"
+              step=".01"
+              min=".01"
+              required={op === "سعر"}
+              defaultValue={dialog.price || ""}
+            />
+          </label>
+          <button className="green" disabled={saving}>
+            تأكيد {op}
+          </button>
+        </form>
+      );
+    return (
+      <div className="stack">
+        <h2>{x.name || "اسم ناقص"}</h2>
+        {x.photo && <img className="big" src={x.photo} />}
+        <p>
+          {x.cat} / {x.sub} · #{x.id}
+        </p>
+        <h3>
+          {money(x.price)} · الرصيد {x.qty ?? "غير محدد"}
+        </h3>
+        <p>
+          {[x.code, x.brand, x.origin, x.vehicle, x.place, x.alias, x.note]
+            .filter(Boolean)
+            .join(" • ")}
+        </p>
+        <small>
+          المصدر {x.source} · {x.method} {x.review}
+        </small>
+        <p>
+          {x.fits && "توافق مسجل • " + x.fits}{" "}
+          {x.alternatives && "بدائل • " + x.alternatives}
+        </p>
+        {related.length > 0 && (
+          <details>
+            <summary>أنواع وأكواد مرتبطة ({related.length})</summary>
+            {related.map((v) => (
+              <button key={v.id} onClick={() => open(v)}>
+                {v.reason} • {name(v)} • {money(v.price)} • {v.qty ?? "؟"}
+              </button>
+            ))}
+          </details>
+        )}
+        <button onClick={() => quick("بيع", [{ item: x, qty: 1 }])}>
+          <ShoppingCart />
+          بيع سريع
+        </button>
+        <div className="flex wrap">
+          {["زيادة", "خصم", "سعر"].map((o) => (
+            <button
+              key={o}
+              className="green"
+              onClick={() => D({ change: x, op: o })}
+            >
+              {o}
+            </button>
+          ))}
+          <button onClick={() => D({ edit: x })}>
+            <SquarePen />
+            تعديل
+          </button>
+          <button
+            onClick={() =>
+              D({
+                edit: {
+                  name: x.name,
+                  cat: x.cat,
+                  sub: x.sub,
+                  vehicle: x.vehicle,
+                },
+              })
+            }
+          >
+            <Copy />
+            نوع جديد
+          </button>
+          <button
+            onClick={() =>
+              go(1, { q: x.name.split(" ").slice(0, 3).join(" ") })
+            }
+          >
+            الأنواع المشابهة
+          </button>
+          <button
+            onClick={() => {
+              context.current = [x.id];
+              go(2);
+              L("");
+            }}
+          >
+            اسأل المَلِك
+          </button>
+          <button
+            onClick={() => confirm("تأكيد تغيير الأرشفة؟") && save(x, "أرشفة")}
+          >
+            <Archive />
+            {x.archived ? "استرجاع" : "أرشفة"}
+          </button>
+        </div>
+      </div>
+    );
+  }
+  function select(k, title, options) {
+    return (
+      <select
+        value={filters[k] || ""}
+        onChange={(e) =>
+          update({ [k]: e.target.value, ...(k === "cat" ? { sub: "" } : {}) })
+        }
+      >
+        <option value="">{title}</option>
+        {options.map((o) => (
+          <option key={o}>{o}</option>
+        ))}
+      </select>
+    );
+  }
+  return (
+    <>
+      <aside>
+        <div className="logo">
+          <Crown />
+          <b>ملك الياباني</b>
+        </div>
+        <nav>
+          {tabs.map((t, i) => {
+            if (mobile && i === 5) return null;
+            const Icon = icons[i];
+            return (
+              <button
+                key={i}
+                className={tab === i ? "on" : ""}
+                onClick={() => go(i)}
+              >
+                <Icon />
+                {t}
+              </button>
+            );
+          })}
+        </nav>
+        <small className="status">
+          ● {info.ai ? "المساعد متصل محليًا" : "وضع البحث المحلي"}
+        </small>
+      </aside>
+      <main>
+        {tab !== 2 && (
+          <button className="king" onClick={() => go(2)}>
+            <Crown /> اسأل المَلِك
+          </button>
+        )}
+        <header className="flex">
+          <h1>{tabs[tab]}</h1>
+          <div className="flex">
+            <button title="الوضع الليلي" onClick={() => theme("darkMode")}>
+              <SunMoon />
+            </button>
+            <button title="تكبير" onClick={() => theme("largeMode")}>
+              <Type />
+            </button>
+          </div>
+          <button
+            className="green"
+            onClick={() => D({ edit: { cat: filters.cat, sub: filters.sub } })}
+          >
+            <Plus />
+            إضافة قطعة
+          </button>
+        </header>
+        {tab === 6 && (
+          <Order
+            api={api}
+            notify={notify}
+            info={info}
+            refresh={refresh}
+            initial={order}
+          />
+        )}
+        {tab === 0 && (
+          <>
+            <div className="hero">
+              <h2>بتدوّر على إيه النهارده؟</h2>
+              {search}
+              <div className="flex wrap tools">
+                <button onClick={() => quick()}>
+                  <Receipt />
+                  تصوير فاتورة
+                </button>
+                <button onClick={() => quick("بيع")}>
+                  <ShoppingCart />
+                  بيع سريع
+                </button>
+                <label className="camera">
+                  <Camera />
+                  بحث بالشكل
+                  <input
+                    hidden
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) =>
+                      photo(e.target.files[0], async (photo) => {
+                        try {
+                          const items = await api("visual", { photo });
+                          if (items.length) D({ images: items });
+                          else notify("ضيف صور للأصناف الأول");
+                        } catch {
+                          notify("راجع الصورة");
+                        }
+                      })
+                    }
+                  />
+                </label>
+              </div>
+            </div>
+            {!filters.q && (
+              <>
+                <div className="heading">
+                  <h2>الأقسام</h2>
+                  <button className="plain" onClick={() => A(!all)}>
+                    {all ? "عرض أقل" : "كل الأقسام"}
+                    <ChevronLeft />
+                  </button>
+                </div>
+                <div className="cats">
+                  {[...info.cat]
+                    .sort(
+                      (a, b) =>
+                        Number(!!categories[b]) - Number(!!categories[a]) ||
+                        info.counts[b] - info.counts[a],
+                    )
+                    .sort(
+                      (a, b) =>
+                        (savedOrder.includes(a) ? savedOrder.indexOf(a) : 999) -
+                        (savedOrder.includes(b) ? savedOrder.indexOf(b) : 999),
+                    )
+                    .slice(0, all ? 100 : 8)
+                    .map((c, i) => {
+                      let Icon = categories[c] || Layers;
+                      return (
+                        <button
+                          key={c}
+                          draggable
+                          onDragStart={(e) =>
+                            e.dataTransfer.setData("text/plain", c)
+                          }
+                          onDragOver={(e) => e.preventDefault()}
+                          onDrop={(e) => {
+                            const src = e.dataTransfer.getData("text/plain");
+                            if (!info.cat.includes(src)) return;
+                            const list = [
+                              ...document.querySelectorAll(".cats button"),
+                            ]
+                              .map((b) => b.dataset.cat)
+                              .filter((v) => v !== src);
+                            list.splice(i, 0, src);
+                            arrange(list);
+                            localStorage.categories = JSON.stringify(list);
+                          }}
+                          data-cat={c}
+                          onClick={() => go(1, { cat: c })}
+                        >
+                          <span className={"tile c" + (i % 4)}>
+                            <Icon />
+                          </span>
+                          <span>
+                            {c}
+                            <small>{info.counts[c]} سجل</small>
+                          </span>
+                        </button>
+                      );
+                    })}
+                </div>
+              </>
+            )}
+            <div className="heading">
+              <h2>
+                {filters.q ? "نتائج البحث" : filters.mode || "قطع الغيار"}
+              </h2>
+              <div className="flex wrap">
+                <button
+                  onClick={() => update({ mode: filters.mode ? "" : "مفضلة" })}
+                >
+                  <Star />
+                  المفضلة
+                </button>
+                <button onClick={() => go(1, filters)}>عرض الكل</button>
+              </div>
+            </div>
+          </>
+        )}
+        {(tab === 1 || tab === 3) && (
+          <>
+            <div className="panel stack">
+              {search}
+              <div className="flex wrap">
+                {select("cat", "كل الأقسام", info.cat)}
+                {select("sub", "القسم الفرعي", info.subs[filters.cat] || [])}
+                {select("origin", "المنشأ", info.origin)}
+                {select("brand", "الماركة", info.brand)}
+                {select("vehicle", "العربية", info.vehicle)}
+                {select("mode", "كل الحالات", [
+                  "متاح",
+                  "ناقص",
+                  "نفد",
+                  "مفضلة",
+                  "مراجعة",
+                  "تصنيف تقديري",
+                  "أرشيف",
+                ])}
+                <input
+                  type="number"
+                  placeholder="أقصى سعر"
+                  value={filters.max || ""}
+                  onChange={(e) => update({ max: e.target.value })}
+                />
+                <button onClick={() => go(tab)}>مسح الفلاتر</button>
+              </div>
+            </div>
+            <div className="heading">
+              <h3>{results.count} نتيجة</h3>
+              <button onClick={() => group(!compact)}>
+                {compact ? "قائمة" : "تجميع الأنواع"}
+              </button>
+              <button onClick={() => update({ sort: !filters.sort })}>
+                {filters.sort ? "حسب التطابق" : "الأرخص أولاً"}
+              </button>
+            </div>
+          </>
+        )}
+        {[0, 1, 3].includes(tab) && (
+          <>
+            <div className="panel products">
+              {compact
+                ? Object.entries(
+                    Object.groupBy(results.items, (x) => x.name),
+                  ).map(([k, rows]) => (
+                    <details key={k}>
+                      <summary>
+                        {k} • {rows.length} في الصفحة
+                      </summary>
+                      {rows.map(card)}
+                    </details>
+                  ))
+                : results.items.map(card)}
+              {!results.items.length && <p>مفيش قطع مطابقة</p>}
+            </div>
+            {tab === 0 && recent.length > 0 && (
+              <div className="flex wrap">
+                <Clock />
+                آخر قطع فتحتها{" "}
+                {recent.slice(0, 5).map((id) => (
+                  <button key={id} onClick={() => go(1, { q: "#" + id })}>
+                    #{id}
+                  </button>
+                ))}
+              </div>
+            )}
+            {tab !== 0 && (
+              <div className="flex">
+                <button
+                  disabled={!filters.offset}
+                  onClick={() => {
+                    F({ ...filters, offset: filters.offset - 25 });
+                    window.scrollTo(0, 0);
+                  }}
+                >
+                  السابق
+                </button>
+                <button
+                  disabled={(filters.offset || 0) + 25 >= results.count}
+                  onClick={() => {
+                    F({ ...filters, offset: (filters.offset || 0) + 25 });
+                    window.scrollTo(0, 0);
+                  }}
+                >
+                  التالي
+                </button>
+              </div>
+            )}
+          </>
+        )}
+        {tab === 2 && (
+          <div className="panel chat">
+            <div className="flex">
+              <Crown />
+              <b>المَلِك</b>
+              <button
+                onClick={() => {
+                  VV(!speak);
+                  if (!speak) read("أهلا يا حاج");
+                }}
+              >
+                <Volume2 />
+                {speak ? "كتم" : "صوت"}
+              </button>
+              <small>
+                بحث بالمعنى · {info.embeddings?.toLocaleString("en-US")} سجل
+              </small>
+              <button
+                onClick={() => {
+                  context.current = [];
+                  approval.current = null;
+                  M([]);
+                }}
+              >
+                محادثة جديدة
+              </button>
+            </div>
+            <div className="scroll">
+              {!messages.length && (
+                <>
+                  <h2>اسألني عن أي قطعة</h2>
+                  {[
+                    "عندي دسك لاف؟",
+                    "بكام ISC506؟",
+                    "إيه القطع اللي خلصت؟",
+                  ].map((t) => (
+                    <button key={t} onClick={() => ask(t)}>
+                      {t}
+                    </button>
+                  ))}
+                </>
+              )}
+              {messages.map((m, i) => (
+                <div key={i}>
+                  <p className="mine">{m.text}</p>
+                  {m.answer && (
+                    <div className="answer">
+                      {m.answer}
+                      <small>{m.ai ? "المَلِك · Qwen 3.5" : "المَلِك"}</small>
+                      {m.token && approval.current === m.token && (
+                        <div className="flex">
+                          <button
+                            className="green"
+                            disabled={busy}
+                            onClick={() => ask("أكد")}
+                          >
+                            تأكيد
+                          </button>
+                          <button disabled={busy} onClick={() => ask("إلغاء")}>
+                            إلغاء
+                          </button>
+                        </div>
+                      )}
+                      {m.items?.map((x) => (
+                        <button key={x.id} onClick={() => choose(x, m)}>
+                          {name(x)} · {money(x.price)} · الرصيد {x.qty ?? "؟"}{" "}
+                          {x.semantic
+                            ? "(قريب في المعنى)"
+                            : x.similar
+                              ? "(مشابه)"
+                              : ""}{" "}
+                          ‹
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+              {busy && <p>براجع الأصناف…</p>}
+              <div ref={bottom} />
+            </div>
+            <div className="flex wrap">
+              {!approval.current &&
+                messages.length > 0 &&
+                [
+                  "قارن بينهم",
+                  "أرخص واحد",
+                  "نقص منه واحدة",
+                  "رجع آخر تعديل",
+                ].map((t) => (
+                  <button key={t} disabled={busy} onClick={() => ask(t)}>
+                    {t}
+                  </button>
+                ))}
+            </div>
+            <form
+              className="flex"
+              onSubmit={(e) => {
+                e.preventDefault();
+                ask(line);
+              }}
+            >
+              <button
+                type="button"
+                disabled={decoding}
+                title="تسجيل صوتي محلي"
+                onClick={voice}
+              >
+                <Mic />
+                {recording ? "إيقاف" : decoding ? "تحويل…" : ""}
+              </button>
+              <input
+                value={line}
+                onChange={(e) => L(e.target.value)}
+                placeholder="اكتب طلبك هنا…"
+              />
+              <button disabled={busy} className="green">
+                <Send />
+                إرسال
+              </button>
+            </form>
+          </div>
+        )}
+        {tab === 4 && (
+          <div className="panel stack">
+            {!info.history.length && "لسه مفيش تعديلات"}
+            {info.history.map((e) => (
+              <div className="flex event" key={e.id}>
+                <div>
+                  <b>
+                    {e.kind} {e.invoice} {e.op} · {name(e.after)}
+                  </b>
+                  <small>
+                    {e.time} · الرصيد {e.before?.qty ?? "؟"} ←{" "}
+                    {e.after.qty ?? "؟"} · {money(e.before?.price)} ←{" "}
+                    {money(e.after.price)}
+                  </small>
+                </div>
+                <button onClick={() => undo(e)}>
+                  <Undo2 />
+                  تراجع
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {tab === 5 && (
+          <div className="stack">
+            <div className="panel stack">
+              <h2>ربط موبايل والدك</h2>
+              <p>
+                على شبكة واي فاي موثوقة، امسح الكود بموبايل واحد. الربط بيدي
+                صلاحية تعديل المخزون لمدة ٣٠ دقيقة على الشبكة المحلية عبر HTTP.
+              </p>
+              <button className="green" onClick={pair}>
+                {link ? "إيقاف الربط" : "إظهار كود الربط"}
+              </button>
+              {link && <QRCodeSVG value={link} size={230} marginSize={2} />}
+            </div>
+            <div className="panel stack">
+              <h2>بيانات المحل</h2>
+              <div className="flex wrap">
+                <a href="/api/excel" download="Malek.xlsx">
+                  تصدير Excel
+                </a>
+                <a href="/api/backup" download="Malek.gz">
+                  نسخة احتياطية
+                </a>
+              </div>
+              <label>
+                استيراد Excel
+                <input
+                  type="file"
+                  accept=".xlsx"
+                  onChange={(e) => upload(e.target.files[0], "import")}
+                />
+              </label>
+              <label>
+                استرجاع نسخة
+                <input
+                  type="file"
+                  accept=".gz"
+                  onChange={(e) => upload(e.target.files[0], "restore")}
+                />
+              </label>
+            </div>
+            {password}
+            {info.locked && (
+              <button
+                onClick={async () => {
+                  await api("logout", {});
+                  location.reload();
+                }}
+              >
+                قفل البرنامج
+              </button>
+            )}
+          </div>
+        )}
+      </main>
+      {dialog && (
+        <div className="overlay" onClick={() => D(null)}>
+          <section onClick={(e) => e.stopPropagation()}>
+            <button className="close" onClick={() => D(null)}>
+              <X />
+            </button>
+            {modal()}
+          </section>
+        </div>
+      )}
+      {notice && (
+        <div className="toast">
+          {notice}{" "}
+          {undoEvent && notice.startsWith("تم " + undoEvent.op + " •") && (
+            <button
+              style={{ color: "#103337" }}
+              onClick={() => undo(undoEvent)}
+            >
+              تراجع
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+createRoot(document.getElementById("app")).render(<App />);
