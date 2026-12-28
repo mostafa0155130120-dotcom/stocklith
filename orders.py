@@ -49,11 +49,15 @@ class Orders:
         kind=b['kind']
         s.require(kind in ('توريد','بيع','أسعار','جرد','أوامر'),'راجع نوع الحركة')
         s.require(0<len(b['lines'])<=500,'اختار من ١ لـ٥٠٠ صنف')
-        ref=b.get('number','').strip()
+        ref=str(b.get('number') or '').strip()
         supplier=b.get('supplier','').strip()
         if kind=='توريد':s.require(s.norm(ref) and s.norm(supplier),'اكتب المورد ورقم الفاتورة أو مرجع مميز')
         key=s.norm(supplier)+'/'+s.norm(ref) if kind=='توريد' else ''
-        digest=b.get('digest','')
+        pages=b.get('pages',[]) if kind=='توريد' else []
+        s.require(len(pages)<=12 and sum(map(len,pages))<48000000,'الحد ١٢ صفحة أو ٤٨ ميجا')
+        hashes=[hashlib.sha256(base64.b64decode(page.split(',')[-1],validate=True)).hexdigest() for page in pages]
+        s.require(len(set(hashes))==len(hashes),'صورة مكررة في الفاتورة')
+        digest=hashes[0] if hashes else b.get('digest','')
         changes=[]
         seen=set()
         total=Decimal(0)
@@ -81,10 +85,18 @@ class Orders:
                 total+=Decimal(str(unit))*n
                 change['unit']=unit
             changes.append(change)
+        try:
+            declared=Decimal(str(b.get('declared') or 0))
+            adjustment=Decimal(str(b.get('adjustment') or 0))
+            s.require(all(n.is_finite() and abs(n)<10**15 for n in (declared,adjustment)),'راجع الإجمالي والخصم')
+        except ArithmeticError:
+            s.require(False,'اكتب الإجمالي والخصم بالأرقام')
+        if kind=='توريد' and pages:
+            s.require(declared>0 and abs(declared-total-adjustment)<Decimal('0.005'),'الإجمالي مختلف، راجع البنود والخصم والضريبة')
         ticket=secrets.token_urlsafe(24)
         self.pending={k:v for k,v in self.pending.items() if v[0]>time.monotonic()-600}
         self.pending[ticket]=(time.monotonic(),dict(kind=kind,key=key,digest=digest,number=ref,supplier=supplier,
-                                 lines=changes,total=float(total),group=secrets.token_hex(12)))
+                                 pages=pages,hashes=hashes,adjustment=float(adjustment),declared=float(declared),lines=changes,total=float(total),group=secrets.token_hex(12)))
         return dict(ticket=ticket,total=float(total),lines=changes)
 
     def commit(self,ticket):
@@ -94,7 +106,11 @@ class Orders:
             s.require(pending and time.monotonic()-pending[0]<600,'انتهت المراجعة، راجع البنود تاني')
             batch=pending[1]
             if batch['key']:
+                for bill in s.bills.values():
+                    if not bill.get('reversed'):
+                        s.require(not set(batch['hashes']).intersection(bill['hashes']),'صورة مسجلة قبل كده')
                 for event in s.logs.values():
+                    if event.get('reversed'):continue
                     s.require(event.get('invoice')!=batch['key'] and not (batch['digest'] and batch['digest']==event.get('digest')),'الفاتورة دي متسجلة قبل كده')
             events=[]
             first=max(s.logs,default=0)+1
@@ -104,6 +120,11 @@ class Orders:
                     e.update(group=batch['group'],kind=batch['kind'],invoice=batch['key'],digest=batch['digest'],unit=change.get('unit'))
                     s.put('log',e)
                     events.append(e)
+                if batch['key']:
+                    bill=dict(batch,id=first,time=events[0]['time'])
+                    bill['lines']=[dict(row,name=e['after']['name'],code=e['after']['code'],brand=e['after']['brand']) for row,e in zip(batch['lines'],events)]
+                    s.put('bill',bill)
+            if batch['key']:s.bills[first]=bill
             for e in events:
                 x=e['after']
                 s.parts[x['id']]=x
@@ -118,6 +139,12 @@ class Orders:
             first=max(s.logs)+1
             with s.db.transaction():
                 events=[s.write_change(dict(op='تراجع',event=e['id'],id=e['after']['id'],rev=e['after']['rev']),first+j) for j,e in enumerate(rows)]
+                if rows[0]['id'] in s.bills:
+                    bill=dict(s.bills[rows[0]['id']],reversed=True)
+                    s.put('bill',bill)
+                for row in rows:s.put('log',dict(row,reversed=True))
+            if rows[0]['id'] in s.bills:s.bills[bill['id']]=bill
+            for row in rows:row['reversed']=True
             for e in events:
                 s.logs[e['id']]=e
                 s.parts[e['after']['id']]=e['after']

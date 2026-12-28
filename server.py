@@ -9,7 +9,7 @@ from rapidfuzz import fuzz,process
 from fastapi import FastAPI,Request,HTTPException
 from fastapi.responses import FileResponse,Response,JSONResponse
 from fastapi.staticfiles import StaticFiles
-home=(root.parent.parent/'work'/'orders-qa' if '--test' in sys.argv else root/'data')
+home=root/('testdata' if '--test' in sys.argv else 'data')
 home.mkdir(exist_ok=True)
 port=18643 if '--test' in sys.argv else 18641
 url=f'http://127.0.0.1:{port}'
@@ -75,7 +75,8 @@ def make(x,position=None):
     x['rev']=0
     return x
 state={'part':{},'log':{},'config':{},'chat':{}}
-parts,logs,config,chats=state.values()
+state['bill']={}
+parts,logs,config,chats,bills=state.values()
 lock=threading.RLock()
 def put(kind,x):
     db.execute('INSERT INTO records VALUES (%s,%s,%s::jsonb) ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body',(kind,x['id'],pack(x)))
@@ -133,11 +134,14 @@ def search(q,filters={},limit=25,offset=0,scope=None):
     if re.search('تنور|ينور|اضاءه|ينورلي',query) and re.search('طريق|بالليل|قدام|ليل',query):
         query='فانوس كشاف'
         inferred=True
+    query=re.sub(r'\b(?:ديسكات|دسكات)\b','دسك',query)
+    query=re.sub(r'\b(?:تيوتا|تويتا)\b','تويوتا',query)
     words=query.split()
     qvec=grams(query)
     mode=filters.get('mode')
     rows=[]
     fuzzy={}
+    if query.startswith("#") and query[1:].isdigit() and scope is None:scope=[int(query[1:])]
     for i in (scope if scope is not None else parts):
         if i not in parts:continue
         x=parts[i]
@@ -145,7 +149,7 @@ def search(q,filters={},limit=25,offset=0,scope=None):
         if any(filters.get(k) and filters[k]!=x.get(k) for k in ('cat','sub','origin','brand','vehicle')):continue
         if filters.get('max') and (not x.get('price') or x['price']>float(filters['max'])):continue
         qty=x['qty']
-        if mode=='متاح' and not qty or mode=='ناقص' and (qty is None or qty>2) or mode=='نفد' and qty!=0 or mode=='مفضلة' and not x.get('fav') or mode=='مراجعة' and not x.get('review') or mode=='تصنيف تقديري' and not x.get('method','').startswith('تقديري'):continue
+        if mode=='متاح' and not qty or mode=='ناقص' and (qty is None or qty>x.get('minimum',2)) or mode=='نفد' and qty!=0 or mode=='مفضلة' and not x.get('fav') or mode=='مراجعة' and not x.get('review') or mode=='تصنيف تقديري' and not x.get('method','').startswith('تقديري'):continue
         text=keys[i]
         code=norm(x['code']).replace(' ','')
         if query.startswith('#'):
@@ -187,7 +191,7 @@ def search(q,filters={},limit=25,offset=0,scope=None):
             score,i=pair
             title=norm(parts[i]['name'])
             overlap=len(set(words)&set(title.split()))
-            return (score>=180,score>=100,score+overlap*4+6*(query==title)+int(bool(parts[i]['qty'])))
+            return (score>=180,score>=100,score+overlap*4+6*(query==title)+12*(query in title)+5*int(query in norm(parts[i].get('alias')))+8*(query==norm(parts[i].get('sub')))+int(bool(parts[i]['qty'])))
         rows.sort(key=rerank,reverse=True)
     if filters.get('sort'):rows.sort(key=lambda r:parts[r[1]].get('price') or 1e12)
     if query:rows=[r for r in rows if r[0]>=100]+[r for r in rows if r[0]<100][:12]
@@ -251,11 +255,15 @@ def write_change(b,event_id=None):
     require(old or op=='إضافة','اختار الصنف')
     if old:require(old['rev']==b.get('rev'),'البيانات اتغيرت، افتح الصنف من جديد')
     x=dict(old) if old else dict(id=max(parts)+1,rev=0,source='يدوي')
+    if op=='تراجع' and not event_id:require(not logs[b['event']].get('group'),'ارجع العملية المجمعة بالكامل من السجل')
     if old and old.get('archived'):require(op in ('أرشفة','تراجع','مفضلة'),'الصنف مؤرشف')
     if op in ('تعديل','إضافة'):
         for k in 'name code cat sub brand alias origin vehicle qty price note place photo'.split():x[k]=b['item'].get(k,'')
         require(x['name'].strip() and x['cat'].strip(),'الاسم والقسم مطلوبين')
         if old and (old['cat']!=x['cat'] or old['sub']!=x['sub'] or old['name']!=x['name']):x['method']='يدوي'
+        if 'minimum' in b['item']:
+            x['minimum']=int(b['item']['minimum'] or 0)
+            require(0<=x['minimum']<100000,'راجع حد التنبيه')
         for k in ('alternatives','fits','barcode'):
             if k in b['item']:x[k]=b['item'][k]
         x['sub']=x['sub'] or 'أخرى'
@@ -276,6 +284,7 @@ def write_change(b,event_id=None):
         require(x['qty']!=None,'حدد الرصيد من تعديل الأول')
         x['qty']+=b['n']*(1 if op=='زيادة' else -1)
         if b.get('price'):x['price']=b['price']
+    if op=='زيادة' and b.get('unit'):x['cost']=b['unit']
     require(x['qty']==None or type(x['qty'])==int and 0<=x['qty']<1e9,'الرصيد مش كفاية أو العدد غلط')
     require(x['price']==None or type(x['price']) in (float,int) and 0<=x['price']<1e10,'السعر غير صالح')
     x['rev']=(old or {}).get('rev',0)+1
@@ -314,9 +323,9 @@ async def upload(mode:str,req:Request):
             require(payload['part'] and all('rev' in x and 'id' in x and 'name' in x for x in payload['part']),'نسخة غير صالحة')
             with lock,db.transaction():
                 (home/f'previous-{time.time_ns()}.gz').write_bytes(snapshot())
-                for k in ('part','log','chat'):
+                for k in ('part','log','chat','bill'):
                     db.execute('DELETE FROM records WHERE kind=%s',(k,))
-                    for x in payload[k]:put(k,x)
+                    for x in payload.get(k,[]):put(k,x)
             with lock:
                 orders_api.pending.clear()
                 assistant.pending.clear()
@@ -386,19 +395,55 @@ def generate(prompt,schema,photo=None):
 def scan(b:dict):
     try:return generate('Read the printed automotive part number. Return code only or empty if unclear.',{'type':'object','properties':{'code':{'type':'string'}},'required':['code']},b['photo'])
     except Exception:raise HTTPException(400,'معرفتش أقرأ الصورة. اتأكد إن Ollama شغال')
-import orders
+import orders,paper
 orders_api=orders.Orders(sys.modules[__name__])
+
+@app.post('/api/pages')
+async def pages(req:Request):
+    from starlette.concurrency import run_in_threadpool
+    data=await req.body()
+    require(len(data)<32000000,'ارفع ملف أصغر من ٣٢ ميجا')
+    try:return await run_in_threadpool(paper.render,data)
+    except Exception:raise HTTPException(422,'راجع الملف. الحد ١٢ صفحة لكل ملف.')
+
+@app.get('/api/archive')
+def archive():
+    with lock:return [{k:v for k,v in bill.items() if k!='pages'} for bill in reversed(bills.values())]
+
+@app.get('/api/document/{number}')
+def document(number:int):
+    return bills[number]['pages']
+
+@app.get('/api/needs')
+def needs():
+    wb=openpyxl.Workbook()
+    ws=wb.active
+    ws.sheet_view.rightToLeft=True
+    ws.append(['الصنف','الكود','النوع','الرصيد','حد التنبيه','كمية مقترحة'])
+    for x in list(parts.values()):
+        minimum=x.get('minimum',2)
+        if not x.get('archived') and x['qty'] is not None and x['qty']<=minimum:
+            ws.append([x['name'],x['code'],x['brand'],x['qty'],minimum,minimum+1-x['qty']])
+            for col in (1,2,3):ws.cell(ws.max_row,col).data_type='s'
+    ws.column_dimensions['A'].width=55
+    for key in 'BCDEF':ws.column_dimensions[key].width=22
+    buf=io.BytesIO()
+    wb.save(buf)
+    return Response(buf.getvalue(),media_type='application/octet-stream')
 
 @app.post('/api/invoice')
 def invoice(b:dict):
     require(len(b.get('photo',''))<12000000,'الصورة كبيرة')
     try:
-        result=orders.extract(sys.modules[__name__],b['photo'])
+        result=paper.read(sys.modules[__name__],b['photo'])
     except Exception:
         raise HTTPException(422,'الصورة مش واضحة أو القراءة اتقطعت. جرّب صورة أقرب أو أضف البنود يدوي.')
     with lock:
-        for row in result['lines']:row['choices']=orders_api.match(row)
-        result['duplicate']=any(e.get('digest')==result['digest'] for e in logs.values())
+        for row in result['lines']:
+            row['choices']=orders_api.match(row)
+            for choice in row['choices']:
+                choice['lastCost']=parts[choice['id']].get('cost')
+        result['duplicate']=any(not e.get('reversed') and e.get('digest')==result['digest'] for e in logs.values())
     return result
 
 @app.post('/api/prepare')
@@ -480,10 +525,21 @@ if __name__=='__main__':
             sys.exit()
     except OSError:pass
     init()
-    if '--test' not in sys.argv:
+    if '--test' not in sys.argv and '--quiet' not in sys.argv:
         if not model_ready():
             exe=Path(os.environ['LOCALAPPDATA'])/'Programs/Ollama/ollama.exe'
             if exe.exists():subprocess.Popen([exe,'serve'],creationflags=subprocess.CREATE_NO_WINDOW)
         threading.Timer(1.3,lambda:webbrowser.open(url)).start()
+    def periodic_backup():
+        while True:
+            time.sleep(3600)
+            try:
+                with lock:raw=snapshot()
+                dest=home/('backup-'+str(datetime.date.today())+'.gz')
+                tmp=dest.with_suffix('.tmp')
+                tmp.write_bytes(raw)
+                tmp.replace(dest)
+            except OSError:continue
+    threading.Thread(target=periodic_backup,daemon=True).start()
     uvicorn.run(app,host='127.0.0.1',port=port,access_log=False)
 

@@ -6,7 +6,9 @@ Local-first inventory assistant for an Egyptian auto parts counter. Search by co
 
 - **البحث** اكتب اسم القطعة أو الكود. النتائج القريبة في المعنى اقتراحات تحتاج مراجعة. من تفاصيل القطعة سجّل اسمًا دارجًا أو أكواد البدائل أو العربيات المتوافقة بعد مراجعتها.
 - **المَلِك** جرّب «قارن بينهم»، «لو بعت اتنين هيفضل كام؟»، «نقص واحدة من #1»، أو «بعت واحدة من #1 واتنين من #2». راجع الأرقام قبل التأكيد. استخدم صوت المتصفح لو عندك صوت عربي مثبت.
-- **الفواتير والبيع** صوّر فاتورة المورد بوضوح أو ارفع صورة. راجع الاسم والكود واختار النوع الصحيح لكل سطر. راجع الكمية وسعر شراء الوحدة والإجمالي مع الأصل. زر التبديل يصحح الأعمدة المعكوسة. لو القراءة ناقصة أضف بندًا يدويًا. اكتب رقمًا مرجعيًا مميزًا لكل صفحة.
+- **الفواتير والبيع** ارفع صور فاتورة واحدة أو PDF لحد ١٢ صفحة. اكتب رقم الفاتورة مرة واحدة. راجع كل بند وقارن الكمية وسعر الشراء مع الصورة. زر التبديل يصحح الأعمدة المعكوسة. لو القراءة ناقصة أضف بندًا يدويًا. اكتب الضريبة بالموجب أو الخصم بالسالب وراجع الإجمالي النهائي.
+- **أرشيف المشتريات** يحتفظ بصور الصفحات بعد تحويلها مع بيانات المورد والتكلفة. احتفظ بالملف الأصلي منفصلًا. القراءة الآلية ممكن تغلط حتى لو الإجمالي صحيح. راجع كل سطر قبل التأكيد.
+- **النواقص** غيّر حد التنبيه من بطاقة الصنف وصدّر قائمة الشراء لإكسيل. البرنامج بيحدّث النسخة اليومية كل ساعة وهو مفتوح. احتفظ بنسخة منفصلة خارج الجهاز.
 - **الحفظ** التوريد يزوّد الرصيد بعد التأكيد النهائي. سعر البيع مستقل. إنشاء صنف جديد أثناء المراجعة يحفظ بطاقة رصيدها صفر فورًا. التراجع الجماعي متاح من سجل التعديلات طالما الأرصدة لم تتغير بعد الحركة.
 - **النسخ** نزّل نسخة قبل الاستيراد. احفظها في مكان آمن. عند ربط هاتف استخدم شبكة محلية موثوقة فقط لأن الاتصال المؤقت يستخدم HTTP.
 
@@ -39,6 +41,8 @@ Open [the local app](http://127.0.0.1:18641). The repository includes synthetic 
 ```
 
 ## Development and checks
+
+Node.js must remain available for local Arabic and English OCR. PDF pages are rasterized locally with PDFium. Run `python -X utf8 evaluate.py` for 300 synthetic retrieval and intent checks across 50 products and six templates. This test disables generative inference and does not estimate real invoice accuracy. To compile the optional Windows launcher from the project directory, run `csc /target:winexe /out:Malek.exe desktop.cs` in a .NET Framework developer prompt. Python and the local dependencies remain required.
 
 Rebuild with `npm run build`. Run `python -X utf8 server.py --test` in a separate terminal and `python -X utf8 smoke.py` to exercise isolated inventory operations. The test server uses port 18643. Use synthetic data for shared demos. Each third-party model and dependency carries its own upstream terms.
 

@@ -69,7 +69,7 @@ class Assistant:
         else:raise ValueError(op)
         key=secrets.token_urlsafe(20)
         self.pending[key]=(time.monotonic(),data)
-        return self.record(msg,line+'\n'+label(x)+'\nأأكد ولا ألغي؟',ids=[x['id']],ai=ai,token=key)
+        return self.record(msg,line+'\n'+label(x)+'\nأأكد ولا ألغي؟',op=op,ids=[x['id']],ai=ai,token=key)
 
     def ask(self,b):
         with self.mutex:
@@ -112,6 +112,10 @@ class Assistant:
         msg=b['text'][:500].strip()
         q=s.norm(msg)
         q=re.sub(r'^(?:يا ملك |لو سمحت |ممكن |معلش )+','',q)
+        q=re.sub('^(?:الزبون |الراجل |العميل )?(?:خد|اخد|اشتري مني|خد مني) ','بعت ',q)
+        q=re.sub('^(?:بص |يا ريس |من فضلك |عايزك |عايز اعرف |طب قولي )+','',q)
+        q=re.sub('^(?:خصملي|نقصلي|اخصملي|طلعلي) ','نقص ',q)
+        q=q.replace('فاضل عندنا','عندي').replace('موجود عندكم','عندي')
         q=q.replace('الاتنين','اتنين').replace('والتاني','التاني')
         ctx=[s.parts[i] for i in b.get('context',[])[:12] if i in s.parts and not s.parts[i].get('archived')]
         ids=[x['id'] for x in ctx]
@@ -123,7 +127,10 @@ class Assistant:
             try:event=s.change(proposal[1])
             except s.HTTPException as e:return self.record(msg,e.detail,ids=ids)
             x=event['after']
-            return self.record(msg,'تم '+event['op']+' • '+label(x)+'\n'+stock(x)+' • '+money(x['price']),[x],changed=True)
+            alert=''
+            if event['op']=='خصم' and x['qty']<=x.get('minimum',2):
+                alert=' • خلصت، ضفتها للنواقص' if not x['qty'] else ' • وصلت لحد التنبيه'
+            return self.record(msg,'تم '+event['op']+' • '+label(x)+'\n'+stock(x)+' • '+money(x['price'])+alert,[x],changed=True)
         if q in ('لا','الغي','الغاء','بلاش','خلاص بلاش','كنسل','لا الغي'):
             return self.record(msg,'تمام، مفيش حاجة اتغيرت.',ids=ids)
         if proposal and re.match(r'^(لا |قصدي |خليهم |خليها |معلش )',q):
@@ -149,6 +156,18 @@ class Assistant:
         if re.search('كام (صنف|قطعه) (عندي|في المحل)|عدد الاصناف',q):
             active=[x for x in s.parts.values() if not x.get('archived')]
             return self.record(msg,f"فيه {len(active):,} سجل، منهم {sum(bool(x['qty']) for x in active):,} متاح و{sum(x['qty']==0 for x in active):,} خلص و{sum(x['qty']==None for x in active):,} محتاج جرد.")
+        if re.search('بيركب|تركب علي|ينفع ل|بديل|بدائل|البديل|بداله|عربيات ايه|مكانها فين|مكانه فين|رف كام|سعر الشرا|اخر تكلفه',q):
+            target=re.search(r'#(\d+)',q)
+            if target:ctx=[s.parts[int(target[1])]] if int(target[1]) in s.parts else []
+            if len(ctx)!=1:return self.record(msg,'حدد القطعة من الكروت أو اكتب رقمها بعد # عشان أراجع بياناتها.',ctx)
+            item=ctx[0]
+            if 'بديل' in q or 'بدائل' in q or 'بداله' in q:
+                linked=[y for y in s.related(item) if y['reason']=='بديل مسجل' and y['qty']]
+                return self.record(msg,'دي البدائل المسجلة المتاحة.' if linked else 'مفيش بديل مسجل متاح للقطعة دي.',linked[:6],ids=[item['id']] if not linked else None)
+            if 'مكان' in q or 'رف كام' in q:reply=item.get('place') or 'لسه مكانها مش متسجل.'
+            elif 'الشرا' in q or 'تكلفه' in q:reply='آخر سعر شراء • '+money(item.get('cost'))
+            else:reply=item.get('fits') or 'مفيش توافق مؤكد مسجل. ممكن تضيفه من تعديل القطعة.'
+            return self.record(msg,reply,ctx)
         explicit=re.search(r'#\s*(\d+)',q)
         pick=re.search(r'(?:^| )(الاول|الاولي|الاولاني|التاني|الثاني|التانيه|التالت|الثالث|الرابع|الخامس|السادس|الاخير)(?: |$)',q)
         if pick and ctx:

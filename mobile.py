@@ -62,7 +62,7 @@ class Pairing:
         if req.url.path.startswith('/api/'):
             if not self.session or req.cookies.get('mobile')!=self.session:
                 return JSONResponse({'detail':'امسح كود الربط من الكمبيوتر'},403)
-            if req.url.path not in ('/api/info','/api/search','/api/change','/api/chat','/api/scan','/api/voice','/api/version','/api/related','/api/visual','/api/invoice','/api/prepare','/api/commit','/api/revert'):
+            if not req.url.path.startswith('/api/document/') and req.url.path not in ('/api/info','/api/search','/api/change','/api/chat','/api/scan','/api/voice','/api/version','/api/related','/api/pages','/api/archive','/api/visual','/api/invoice','/api/prepare','/api/commit','/api/revert'):
                 return JSONResponse({'detail':'الإعدادات من الكمبيوتر بس'},403)
         return await call(req)
 

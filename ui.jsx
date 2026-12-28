@@ -593,6 +593,7 @@ function App() {
     vehicle: "العربية",
     price: "السعر بالجنيه",
     qty: "الرصيد",
+    minimum: "حد التنبيه",
     place: "الرف",
     barcode: "باركود",
     fits: "عربيات متوافقة مؤكدة",
@@ -617,11 +618,11 @@ function App() {
           <label key={k} className={k === "name" ? "wide" : ""}>
             {title}
             <input
-              type={["price", "qty"].includes(k) ? "number" : "text"}
+              type={["price", "qty", "minimum"].includes(k) ? "number" : "text"}
               min="0"
               step={k === "price" ? ".01" : 1}
               required={["name", "cat"].includes(k)}
-              defaultValue={x[k] ?? ""}
+              defaultValue={x[k] ?? (k === "minimum" ? 2 : "")}
               name={k}
               list={"list" + k}
             />
@@ -872,7 +873,7 @@ function App() {
           ● {info.ai ? "المساعد متصل محليًا" : "وضع البحث المحلي"}
         </small>
       </aside>
-      <main>
+      <main className={"view" + tab}>
         {tab !== 2 && (
           <button className="king" onClick={() => go(2)}>
             <Crown /> اسأل المَلِك
@@ -896,6 +897,14 @@ function App() {
             إضافة قطعة
           </button>
         </header>
+        {tab === 3 && !mobile && (
+          <div className="heading">
+            <h2>طلبية المورد</h2>
+            <a href="/api/needs" download="needs.xlsx">
+              تنزيل النواقص Excel
+            </a>
+          </div>
+        )}
         {tab === 6 && (
           <Order
             api={api}
@@ -908,7 +917,7 @@ function App() {
         {tab === 0 && (
           <>
             <div className="hero">
-              <h2>بتدوّر على إيه النهارده؟</h2>
+              <h2>اسم القطعة أو كودها؟</h2>
               {search}
               <div className="flex wrap tools">
                 <button onClick={() => quick()}>

@@ -129,9 +129,32 @@ function Line({ r, pos, set, remove, kind, api }) {
           )}
         </>
       )}
-      {x && r.create && null}
-      {r.warning ||
-      (invoice && r.total && Math.abs(r.total - r.qty * r.cost) > 0.01) ? (
+      {invoice && r.proof && (
+        <div className="proof">
+          <strong>صفحة {r.page + 1} · السطر من الأصل</strong>
+          <img src={r.proof.crop} alt="سطر الفاتورة" />
+          <p>
+            قراءة الأعمدة • {r.proof.qty} × {money(r.proof.cost)} ={" "}
+            {money(r.proof.total)}
+          </p>
+          {(r.qty != r.proof.qty || r.cost != r.proof.cost) && (
+            <button
+              onClick={() => set({ qty: r.proof.qty, cost: r.proof.cost })}
+            >
+              استخدم قراءة الأعمدة
+            </button>
+          )}
+        </div>
+      )}
+      {invoice && x && (x.lastCost || x.cost) && (
+        <p>
+          آخر شراء {money(x.lastCost || x.cost)} • فرق الوحدة{" "}
+          {money(r.cost - (x.lastCost || x.cost))}
+        </p>
+      )}
+      {invoice &&
+      (r.warning ||
+        (invoice && r.total && Math.abs(r.total - r.qty * r.cost) > 0.01)) ? (
         <p className="warn">
           راجع الأعمدة من الصورة • الكمية بالقراءة الثانية{" "}
           {r.check ?? "غير واضحة"} • إجمالي السطر المقروء {money(r.total)}
@@ -211,6 +234,10 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
     [preview, V] = useState(null),
     [error, E] = useState(""),
     [newAt, A] = useState(-1);
+  const [pages, setPages] = useState([]),
+    [archive, setArchive] = useState(null),
+    [progress, setProgress] = useState(""),
+    [zoom, Z] = useState(false);
   const invoice = kind === "توريد";
   const [percent, percentSet] = useState(0);
   const total = rows.reduce(
@@ -221,6 +248,9 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
     K(k);
     R([]);
     P("");
+    setPages([]);
+    setArchive(null);
+    setProgress("");
     H({});
     V(null);
     E("");
@@ -238,26 +268,50 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
       B(false);
     }
   }
-  function read(file) {
-    if (!file) return;
+  async function showArchive() {
+    const entries = await api("archive");
+    setArchive(entries);
+  }
+  function read(files) {
+    const chosen = Array.from(files);
+    if (!chosen.length || (rows.length && !confirm("استبدال المسودة الحالية؟")))
+      return;
     run(async () => {
-      const raw = await createImageBitmap(file);
-      const canvas = document.createElement("canvas"),
-        scale = Math.min(1, 1850 / Math.max(raw.width, raw.height));
-      canvas.width = raw.width * scale;
-      canvas.height = raw.height * scale;
-      canvas.getContext("2d").drawImage(raw, 0, 0, canvas.width, canvas.height);
-      raw.close();
-      const image = canvas.toDataURL("image/jpeg", 0.95);
-      P(image);
-      R([]);
-      H({});
-      const data = await api("invoice", { photo: image });
-      H(data);
-      R(data.lines);
-      if (data.duplicate) E("الفاتورة دي اتسجلت قبل كده");
-      else if (!data.lines.length)
-        E("مفيش بنود واضحة. جرّب صورة أقرب أو أدخلها يدوي.");
+      reset("توريد");
+      const photos = [];
+      for (const file of chosen) {
+        const response = await fetch("/api/pages", {
+          method: "POST",
+          body: file,
+        });
+        const rendered = await response.json();
+        if (!response.ok) throw Error(rendered.detail);
+        photos.push(...rendered);
+      }
+      if (photos.length > 12) throw Error("الحد ١٢ صفحة");
+      setPages(photos);
+      P(photos[0]);
+      const lines = [],
+        problems = [],
+        meta = {};
+      for (let i = 0; i < photos.length; i++) {
+        setProgress("براجع صفحة " + (i + 1) + " من " + photos.length);
+        const d = await api("invoice", { photo: photos[i] });
+        if (d.duplicate) meta.duplicate = true;
+        if (meta.number && d.number && meta.number !== d.number)
+          problems.push("راجع رقم الفاتورة، فيه اختلاف بين الصفحات");
+        meta.number ||= d.number;
+        meta.supplier ||= d.supplier;
+        meta.total = d.total || meta.total;
+        problems.push(...(d.issues || []));
+        for (const row of d.lines) lines.push({ ...row, page: i });
+      }
+      if (meta.duplicate) problems.push("فيه صفحة اتسجلت قبل كده");
+      if (!lines.length) problems.push("مفيش سطور مقروءة. أضف البنود يدوي.");
+      H(meta);
+      R(lines);
+      E(problems.join(" • "));
+      setProgress("");
     });
   }
   function prepare() {
@@ -278,6 +332,9 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
           supplier: head.supplier,
           number: head.number,
           digest: head.digest,
+          pages,
+          declared: head.total,
+          adjustment: head.adjustment,
         }),
       );
     });
@@ -292,6 +349,15 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
   }
   return (
     <div className="stack">
+      {invoice && (
+        <div className="steps">
+          <b className={!pages.length && !rows.length ? "now" : ""}>١ تصوير</b>
+          <b className={rows.length && !preview ? "now" : ""}>
+            ٢ مراجعة {rows.filter((r) => r.reviewed).length} / {rows.length}
+          </b>
+          <b className={preview ? "now" : ""}>٣ تأكيد</b>
+        </div>
+      )}
       <div className="flex wrap">
         {["توريد", "بيع", "جرد", "أسعار"].map((k) => (
           <button
@@ -307,6 +373,65 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
         ))}
       </div>
       {invoice && !preview && (
+        <button
+          disabled={busy}
+          onClick={() => (archive ? setArchive(null) : run(showArchive))}
+        >
+          {archive ? "إغلاق الأرشيف" : "أرشيف المشتريات"}
+        </button>
+      )}
+      {archive && (
+        <div className="panel stack">
+          {!archive.length && "لسه مفيش فواتير"}
+          {archive.map((a) => (
+            <details key={a.id}>
+              <summary>
+                {a.supplier} • {a.number} • {a.time} •{" "}
+                {money(a.declared || a.total)} {a.reversed ? "· ملغاة" : ""}
+              </summary>
+              {a.lines.map((l) => (
+                <p key={l.id}>
+                  {l.name} {l.code} • {l.n} × {money(l.unit)}
+                </p>
+              ))}
+              <button
+                onClick={() =>
+                  run(async () => {
+                    const pics = await api("document/" + a.id);
+                    pics.forEach((src, i) => {
+                      const link = document.createElement("a");
+                      link.href = src;
+                      link.download = "page-" + (i + 1) + ".jpg";
+                      link.click();
+                    });
+                  })
+                }
+              >
+                تنزيل الصور
+              </button>
+              {!a.reversed && (
+                <button
+                  onClick={() => {
+                    if (
+                      confirm(
+                        "عكس الفاتورة بالكامل؟ بعدها تقدر تسجلها بالتصحيح",
+                      )
+                    )
+                      run(async () => {
+                        await api("revert", { group: a.group });
+                        await showArchive();
+                        await refresh();
+                      });
+                  }}
+                >
+                  عكس الفاتورة
+                </button>
+              )}
+            </details>
+          ))}
+        </div>
+      )}
+      {invoice && !preview && (
         <div className="panel stack">
           <div className="flex wrap">
             <label className="camera green">
@@ -319,20 +444,21 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
                 capture="environment"
                 disabled={busy}
                 onChange={(e) => {
-                  read(e.target.files[0]);
+                  read(e.target.files);
                   e.target.value = "";
                 }}
               />
             </label>
             <label className="camera">
-              اختيار صورة
+              صور أو PDF
               <input
                 hidden
                 type="file"
-                accept="image/*"
+                multiple
+                accept="image/*,application/pdf"
                 disabled={busy}
                 onChange={(e) => {
-                  read(e.target.files[0]);
+                  read(e.target.files);
                   e.target.value = "";
                 }}
               />
@@ -347,10 +473,12 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
               ["supplier", "المورد"],
               ["number", "رقم الفاتورة"],
               ["total", "الإجمالي بالصورة"],
+              ["adjustment", "ضريبة أو خصم بالسالب"],
             ].map(([k, t]) => (
               <label key={k}>
                 {t}
                 <input
+                  disabled={busy}
                   value={head[k] || ""}
                   onChange={(e) => H({ ...head, [k]: e.target.value })}
                 />
@@ -360,14 +488,27 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
         </div>
       )}
       {busy && (
-        <b>جاري التنفيذ… قراءة الصورة ومراجعة الأعمدة ممكن تاخد كام دقيقة.</b>
+        <b>
+          {progress} جاري التنفيذ… قراءة الصورة ومراجعة الأعمدة ممكن تاخد كام
+          دقيقة.
+        </b>
       )}
       {error && <p className="warn">{error}</p>}
       <div className={photo ? "review" : "stack"}>
         {photo && (
-          <a className="sheet" href={photo} download="invoice.jpg">
-            <img src={photo} />
-          </a>
+          <div className="sheet">
+            <div className="flex wrap">
+              {pages.map((pic, i) => (
+                <button key={i} onClick={() => P(pic)}>
+                  ص {i + 1}
+                </button>
+              ))}
+              <button onClick={() => Z(!zoom)}>
+                {zoom ? "تصغير" : "تكبير"}
+              </button>
+            </div>
+            <img style={{ width: zoom ? "180%" : "100%" }} src={photo} />
+          </div>
         )}
         <div className="stack">
           {preview ? (
@@ -385,12 +526,15 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
               {["توريد", "بيع"].includes(kind) && (
                 <b>الإجمالي {money(preview.total)}</b>
               )}
-              {invoice && Math.abs(Number(head.total) - total) > 0.01 && (
-                <p className="warn">
-                  الإجمالي مختلف عن الفاتورة. راجع الخصم والضريبة والبنود قبل
-                  الاعتماد.
-                </p>
-              )}
+              {invoice &&
+                Math.abs(
+                  Number(head.total) - Number(head.adjustment || 0) - total,
+                ) > 0.01 && (
+                  <p className="warn">
+                    الإجمالي مختلف عن الفاتورة. راجع الخصم والضريبة والبنود قبل
+                    الاعتماد.
+                  </p>
+                )}
               <button disabled={busy} onClick={() => V(null)}>
                 رجوع للتعديل
               </button>
@@ -439,7 +583,7 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
               )}
               {rows.map((r, i) => (
                 <Line
-                  key={i}
+                  key={i + "-" + rows.length}
                   pos={i}
                   r={r}
                   kind={kind}
@@ -466,7 +610,12 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
                 <h3>إجمالي البنود {money(total)}</h3>
               )}
               <button
-                disabled={busy || !rows.length || head.duplicate}
+                disabled={
+                  busy ||
+                  !rows.length ||
+                  head.duplicate ||
+                  (invoice && rows.some((r) => !r.reviewed))
+                }
                 className="green"
                 onClick={prepare}
               >

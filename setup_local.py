@@ -14,6 +14,11 @@ def download(url,path):
 ai=Path('runtime/ai')
 ai.mkdir(parents=True,exist_ok=True)
 run(sys.executable,'-m','pip','install','--target','runtime/main','fastapi','uvicorn','psycopg[binary]','openpyxl','rapidfuzz','numpy','pillow','onnxruntime','tokenizers==1.0.1')
+run(sys.executable,'-m','pip','install','--target','runtime/lib','pypdfium2')
+run('npm.cmd','install','--prefix','runtime/vision','tesseract.js@7','@tesseract.js-data/eng','@tesseract.js-data/ara')
+Path('runtime/languages').mkdir(exist_ok=True)
+for lang in ('eng','ara'):
+    shutil.copy(Path('runtime/vision/node_modules/@tesseract.js-data')/lang/'4.0.0_best_int'/f'{lang}.traineddata.gz','runtime/languages')
 run('npm.cmd','install')
 run('npm.cmd','run','build')
 shutil.copytree('node_modules/@embedded-postgres/windows-x64/native','runtime/native',dirs_exist_ok=True)
