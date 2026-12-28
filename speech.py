@@ -45,9 +45,8 @@ def recognize(raw,ai,home):
         raise HTTPException(400,'مفيش كلام واضح في التسجيل. جرّب تاني.')
     text=re.sub(r'^و?عند\s+ي(?=[ء-ي])','عندي ',text)
     text=re.sub(r'\b(?:اين دي|عن دي|عن دى)\b','عندي',text)
-    text=re.sub(r'\bبي?كام[يل]?\s*[؟?.]?$','بكام',text)
     text=re.sub(r'(فلتر|طلمبة|طرمبة|مقاس) (?:زيط[ةه]?|زيتا)(?=\s|$|[؟.])',r'\1 زيت',text)
     if re.search(r'\b(?:عندي|عندنا|سعر|فلتر|طلمبة|طرمبة|تيل|دسك|ديسك|فانوس|كود)\b',text):
-        text=re.sub(r'\bبي?كاني\s*[؟?.]?$','بكام',text)
+        text=re.sub(r'\bبي?\s*كا(?:م[يل]?|ني)\s*[؟?.]?$','بكام',text)
     return dict(text=text,transcript=raw_text,model='Whisper large-v3 turbo' if large else 'Whisper small')
 
