@@ -129,6 +129,41 @@ function App() {
   const [link, setLink] = useState(""),
     [recording, setRecording] = useState(false),
     [decoding, setDecoding] = useState(false);
+  const [level, setLevel] = useState(0),
+    [mics, setMics] = useState([]),
+    [mic, setMic] = useState(localStorage.malekMic || ""),
+    [previewAudio, audioUrl] = useState(""),
+    [dictation, dictate] = useState(null),
+    [status, setStatus] = useState(null),
+    [pairing, pairBusy] = useState(false);
+  const recTimer = useRef(),
+    meter = useRef(),
+    currentTab = useRef(),
+    draft = useRef("");
+  useEffect(() => {
+    if (!link) return;
+    let active = true;
+    async function check() {
+      try {
+        const data = await api("pair-status");
+        if (!active) return;
+        setStatus(data);
+        if (!data.active) setLink("");
+      } catch {}
+    }
+    check();
+    const timer = setInterval(check, 2000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [link]);
+  useEffect(
+    () => () => {
+      if (previewAudio) URL.revokeObjectURL(previewAudio);
+    },
+    [previewAudio],
+  );
   const recorder = useRef(),
     approval = useRef(null);
   const [undoEvent, UE] = useState(null);
@@ -179,9 +214,12 @@ function App() {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => N(""), 5200);
   }
+  const refreshSeq = useRef(0);
   async function refresh(first = false) {
+    const version = ++refreshSeq.current;
     try {
       let i = await api("info");
+      if (version !== refreshSeq.current) return;
       I(i);
       K(false);
       if (first) {
@@ -205,7 +243,7 @@ function App() {
     start().catch((e) => notify(e.message));
   }, []);
   useEffect(() => {
-    if (!info) return;
+    if (!info || tab === 2) return;
     const id = ++seq.current;
     const t = setTimeout(
       () =>
@@ -279,8 +317,18 @@ function App() {
     if (e && confirm("ترجع حركة " + e.op + " على " + name(e.after) + "؟"))
       save(e.after, "تراجع", { event: e.id });
   }
+  useEffect(() => {
+    currentTab.current = tab;
+    if (tab !== 2 && recorder.current?.state === "recording")
+      recorder.current.stop();
+  }, [tab]);
+  useEffect(() => {
+    draft.current = line;
+  }, [line]);
   async function ask(text) {
-    if (busy || !text.trim()) return;
+    if (busy || decoding || recording || !text.trim()) return;
+    dictate(null);
+    audioUrl("");
     L("");
     B(true);
     M((prev) => [...prev, { text }]);
@@ -320,96 +368,165 @@ function App() {
       D({ change: x, op: m.op, n: m.n, price: m.price });
     else open(x);
   }
+  const voiceFile = useRef();
+  async function decodeSpeech(blob) {
+    if (!blob || decoding || busy) return;
+    if (blob.size > 10000000) return notify("اختار تسجيل أصغر من ١٠ ميجا");
+    dictate(null);
+    audioUrl(URL.createObjectURL(blob));
+    setDecoding(true);
+    const decoder = new AudioContext();
+    try {
+      const audio = await decoder.decodeAudioData(await blob.arrayBuffer());
+      if (audio.duration > 30) throw Error("اختار تسجيل مدته أقل من ٣٠ ثانية");
+      const ctx = new OfflineAudioContext(
+        1,
+        Math.ceil(audio.duration * 16000),
+        16000,
+      );
+      const source = ctx.createBufferSource();
+      source.buffer = audio;
+      source.connect(ctx.destination);
+      source.start();
+      const samples = (await ctx.startRendering()).getChannelData(0);
+      const buffer = new ArrayBuffer(44 + samples.length * 2);
+      const out = new DataView(buffer);
+      function write(at, word) {
+        [...word].forEach((c, i) => out.setUint8(at + i, c.charCodeAt(0)));
+      }
+      write(0, "RIFF");
+      write(8, "WAVEfmt ");
+      write(36, "data");
+      for (const [at, v] of [
+        [4, buffer.byteLength - 8],
+        [16, 16],
+        [24, 16000],
+        [28, 32000],
+        [40, buffer.byteLength - 44],
+      ])
+        out.setUint32(at, v, true);
+      for (const [at, v] of [
+        [20, 1],
+        [22, 1],
+        [32, 2],
+        [34, 16],
+      ])
+        out.setUint16(at, v, true);
+      samples.forEach((v, i) =>
+        out.setInt16(44 + 2 * i, Math.max(-1, Math.min(1, v)) * 32767, true),
+      );
+      const result = await api(
+        "voice",
+        new File([buffer], "audio.wav", { type: "audio/wav" }),
+      );
+      if (currentTab.current !== 2) return;
+      dictate(result);
+      if (!draft.current.trim()) L(result.text);
+      notify("راجع الكلام قبل الإرسال");
+    } catch (err) {
+      notify(err.message || "مسمعتش كويس، جرب تاني");
+    } finally {
+      decoder.close();
+      setDecoding(false);
+    }
+  }
   async function voice() {
     if (recording) {
       recorder.current.stop();
       return;
     }
-    if (!navigator.mediaDevices?.getUserMedia)
-      return notify("سجّل من الكمبيوتر أو استخدم ميكروفون لوحة المفاتيح");
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
+      return voiceFile.current.click();
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const rec = new MediaRecorder(stream);
-      const chunks = [];
-      rec.ondataavailable = (e) => chunks.push(e.data);
-      rec.onstop = async () => {
+      window.speechSynthesis?.cancel();
+      let stream;
+      const options = {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      };
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: mic ? { ...options, deviceId: { exact: mic } } : options,
+        });
+      } catch (e) {
+        if (
+          !mic ||
+          (e.name !== "OverconstrainedError" && e.name !== "NotFoundError")
+        )
+          throw e;
+        setMic("");
+        localStorage.removeItem("malekMic");
+        stream = await navigator.mediaDevices.getUserMedia({ audio: options });
+      }
+      if (currentTab.current !== 2 || recorder.current?.state === "recording") {
         stream.getTracks().forEach((t) => t.stop());
-        setRecording(false);
-        setDecoding(true);
-        const decoder = new AudioContext();
-        try {
-          const audio = await decoder.decodeAudioData(
-            await new Blob(chunks).arrayBuffer(),
-          );
-          const ctx = new OfflineAudioContext(
-            1,
-            Math.ceil(audio.duration * 16000),
-            16000,
-          );
-          const source = ctx.createBufferSource();
-          source.buffer = audio;
-          source.connect(ctx.destination);
-          source.start();
-          const samples = (await ctx.startRendering()).getChannelData(0);
-          const buffer = new ArrayBuffer(44 + samples.length * 2);
-          const out = new DataView(buffer);
-          function write(at, word) {
-            [...word].forEach((c, i) => out.setUint8(at + i, c.charCodeAt(0)));
-          }
-          write(0, "RIFF");
-          write(8, "WAVEfmt ");
-          write(36, "data");
-          for (const [at, v] of [
-            [4, buffer.byteLength - 8],
-            [16, 16],
-            [24, 16000],
-            [28, 32000],
-            [40, buffer.byteLength - 44],
-          ])
-            out.setUint32(at, v, true);
-          for (const [at, v] of [
-            [20, 1],
-            [22, 1],
-            [32, 2],
-            [34, 16],
-          ])
-            out.setUint16(at, v, true);
-          samples.forEach((v, i) =>
-            out.setInt16(
-              44 + 2 * i,
-              Math.max(-1, Math.min(1, v)) * 32767,
-              true,
+        return;
+      }
+      try {
+        audioUrl("");
+        dictate(null);
+        const ac = new AudioContext(),
+          analyser = ac.createAnalyser();
+        ac.createMediaStreamSource(stream).connect(analyser);
+        const frame = new Float32Array(analyser.fftSize);
+        meter.current = setInterval(() => {
+          analyser.getFloatTimeDomainData(frame);
+          setLevel(
+            Math.min(
+              100,
+              Math.round(
+                Math.sqrt(frame.reduce((n, x) => n + x * x, 0) / frame.length) *
+                  650,
+              ),
             ),
           );
-          const result = await api(
-            "voice",
-            new File([buffer], "audio.wav", { type: "audio/wav" }),
-          );
-          L(result.text);
-          notify("راجع الكلام قبل الإرسال");
-        } catch {
-          notify("مسمعتش كويس، جرب تاني");
-        } finally {
-          decoder.close();
-          setDecoding(false);
-        }
-      };
-      recorder.current = rec;
-      rec.start();
-      setRecording(true);
-      setTimeout(() => {
-        if (rec.state === "recording") rec.stop();
-      }, 25000);
+        }, 85);
+        const rec = new MediaRecorder(stream);
+        const chunks = [];
+        rec.ondataavailable = (e) => chunks.push(e.data);
+        rec.onstop = async () => {
+          stream.getTracks().forEach((t) => t.stop());
+          clearInterval(meter.current);
+          clearTimeout(recTimer.current);
+          ac.close();
+          setLevel(0);
+          setRecording(false);
+          if (currentTab.current !== 2) return;
+          const blob = new Blob(chunks, { type: rec.mimeType });
+          await decodeSpeech(blob);
+        };
+        recorder.current = rec;
+        rec.start();
+        setRecording(true);
+        navigator.mediaDevices
+          .enumerateDevices()
+          .then((ds) => setMics(ds.filter((d) => d.kind === "audioinput")))
+          .catch(() => {});
+        recTimer.current = setTimeout(() => {
+          if (rec.state === "recording") rec.stop();
+        }, 25000);
+      } catch (e) {
+        clearInterval(meter.current);
+        stream.getTracks().forEach((t) => t.stop());
+        throw e;
+      }
     } catch {
       notify("فعّل إذن الميكروفون من المتصفح");
     }
   }
-  async function pair() {
+  async function pair(renew = false) {
+    if (pairing) return;
+    pairBusy(true);
     try {
-      const data = await api("mobile", { start: !link });
+      const data = await api("mobile", { start: renew || !link });
+      setStatus(null);
       setLink(data.link || "");
     } catch (e) {
       notify(e.message);
+    } finally {
+      pairBusy(false);
     }
   }
   async function upload(file, mode) {
@@ -920,6 +1037,12 @@ function App() {
               <h2>اسم القطعة أو كودها؟</h2>
               {search}
               <div className="flex wrap tools">
+                {!mobile && (
+                  <button onClick={() => go(5)}>
+                    <ScanBarcode />
+                    ربط الموبايل
+                  </button>
+                )}
                 <button onClick={() => quick()}>
                   <Receipt />
                   تصوير فاتورة
@@ -1119,6 +1242,11 @@ function App() {
         )}
         {tab === 2 && (
           <div className="panel chat">
+            {mobile && !navigator.mediaDevices?.getUserMedia && (
+              <small>
+                زر الصوت لرفع تسجيل قصير. أو استخدم ميكروفون الكيبورد.
+              </small>
+            )}
             <div className="flex">
               <Crown />
               <b>المَلِك</b>
@@ -1195,12 +1323,13 @@ function App() {
                   )}
                 </div>
               ))}
-              {busy && <p>براجع الأصناف…</p>}
+              {busy && <p>ثانية واحدة…</p>}
               <div ref={bottom} />
             </div>
             <div className="flex wrap">
               {!approval.current &&
                 messages.length > 0 &&
+                context.current.length > 0 &&
                 [
                   "قارن بينهم",
                   "أرخص واحد",
@@ -1212,6 +1341,69 @@ function App() {
                   </button>
                 ))}
             </div>
+            {(recording || previewAudio || mics.length > 0) && (
+              <div className="dictation">
+                {recording && (
+                  <>
+                    <b>
+                      {level > 3
+                        ? "سامعك… اضغط إيقاف لما تخلص"
+                        : "قرّب من الميكروفون"}
+                    </b>
+                    <meter min={0} max={100} value={level} />
+                  </>
+                )}
+                {!recording && mics.length > 0 && (
+                  <select
+                    aria-label="الميكروفون"
+                    value={mic}
+                    onChange={(e) => {
+                      setMic(e.target.value);
+                      localStorage.malekMic = e.target.value;
+                    }}
+                  >
+                    <option value="">ميكروفون الجهاز الأساسي</option>
+                    {mics
+                      .filter((m) => m.deviceId !== "default")
+                      .map((m, i) => (
+                        <option key={m.deviceId} value={m.deviceId}>
+                          {m.label || "ميكروفون " + (i + 1)}
+                        </option>
+                      ))}
+                  </select>
+                )}
+                {previewAudio && <audio controls src={previewAudio} />}
+                {decoding && <span>بحوّل الصوت لكلام على جهازك…</span>}
+                {dictation && (
+                  <>
+                    <small>راجع الكلام قبل الإرسال · {dictation.model}</small>
+                    {line !== dictation.text && (
+                      <button onClick={() => L(dictation.text)}>
+                        استخدم «{dictation.text}»
+                      </button>
+                    )}
+                    {dictation.text !== dictation.transcript && (
+                      <button onClick={() => L(dictation.transcript)}>
+                        النص الأصلي «{dictation.transcript}»
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+            <input
+              type="file"
+              ref={voiceFile}
+              hidden
+              style={{ display: "none" }}
+              accept="audio/*"
+              capture="user"
+              onChange={(e) => {
+                const f = e.target.files[0];
+                e.target.value = "";
+                decodeSpeech(f);
+              }}
+            />
             <form
               className="flex"
               onSubmit={(e) => {
@@ -1221,19 +1413,29 @@ function App() {
             >
               <button
                 type="button"
-                disabled={decoding}
+                disabled={decoding || busy}
                 title="تسجيل صوتي محلي"
+                aria-label="تسجيل صوتي محلي"
                 onClick={voice}
               >
                 <Mic />
-                {recording ? "إيقاف" : decoding ? "تحويل…" : ""}
+                {recording
+                  ? "إيقاف"
+                  : decoding
+                    ? "تحويل…"
+                    : mobile
+                      ? "صوت"
+                      : ""}
               </button>
               <input
                 value={line}
                 onChange={(e) => L(e.target.value)}
-                placeholder="اكتب طلبك هنا…"
+                placeholder="اتكلم مع الملك أو اسأله عن قطعة…"
               />
-              <button disabled={busy} className="green">
+              <button
+                disabled={busy || recording || decoding}
+                className="green"
+              >
                 <Send />
                 إرسال
               </button>
@@ -1271,10 +1473,45 @@ function App() {
                 على شبكة واي فاي موثوقة، امسح الكود بموبايل واحد. الربط بيدي
                 صلاحية تعديل المخزون لمدة ٣٠ دقيقة على الشبكة المحلية عبر HTTP.
               </p>
-              <button className="green" onClick={pair}>
+              <button
+                className="green"
+                disabled={pairing}
+                onClick={() => pair()}
+              >
                 {link ? "إيقاف الربط" : "إظهار كود الربط"}
               </button>
-              {link && <QRCodeSVG value={link} size={230} marginSize={2} />}
+              {link && (
+                <div className="pairbox">
+                  <b>
+                    {status?.connected
+                      ? "✓ الموبايل اتربط"
+                      : "افتح كاميرا الموبايل ووجّهها للكود"}
+                  </b>
+                  {!status?.connected && (
+                    <QRCodeSVG
+                      className="phonecode"
+                      value={link}
+                      size={384}
+                      marginSize={5}
+                      level="Q"
+                      title="كود ربط موبايل واحد"
+                    />
+                  )}
+                  <span>
+                    {status?.seconds
+                      ? "باقي " + Math.ceil(status.seconds / 60) + " دقيقة · "
+                      : ""}
+                    {new URL(link).host}
+                  </span>
+                  <small>
+                    لازم الجهازين يكونوا على نفس الشبكة. الكود خاص بموبايل واحد،
+                    ما تشاركوش مع حد.
+                  </small>
+                  <button disabled={pairing} onClick={() => pair(true)}>
+                    كود جديد وإيقاف القديم
+                  </button>
+                </div>
+              )}
             </div>
             <div className="panel stack">
               <h2>بيانات المحل</h2>

@@ -1,3 +1,4 @@
+import conversation
 """Conversational inventory operations. Generated text can only propose a change."""
 import re
 import secrets
@@ -75,6 +76,15 @@ class Assistant:
         with self.mutex:
             return self.handle(b)
 
+    def smalltalk(self,msg,ids):
+        schema={'type':'object','properties':{'answer':{'type':'string'}},'required':['answer']}
+        try:
+            answer=self.s.generate('انت الملك. رد بالمصري بشكل طبيعي ومختصر. دي دردشة من غير بيانات المحل. ممنوع تقول أسعار أو توفر أو تنفيذ أي عمليات. لو الكلام عن بضاعة اطلب الاسم أو الكود. الرسالة: '+msg,schema)['answer'].strip()
+            if answer and not re.search('متاح|موجود|رصيد|خصمت|زودت|عدلت|تم |جنيه|سعر|[0-9٠-٩]',answer):
+                return self.record(msg,answer,ids=ids,op='دردشة',ai=True)
+        except Exception:pass
+        return self.record(msg,'معاك يا حاج، ممكن توضحلي قصدك أكتر؟',ids=ids,op='دردشة')
+
     def discuss(self,msg,ctx):
         s=self.s
         q=s.norm(msg)
@@ -110,7 +120,11 @@ class Assistant:
     def handle(self,b):
         s=self.s
         msg=b['text'][:500].strip()
-        q=s.norm(msg)
+        original=s.norm(msg)
+        q,response=conversation.route(original)
+        if b.get('token') and original in ('ايوه','ايوا','اكد','تمام','نفذ','اه','ماشي','اكد العمليه','ايوه اكد','اوك','موافق'):
+            response=None
+            q=original
         q=re.sub(r'^(?:يا ملك |لو سمحت |ممكن |معلش )+','',q)
         q=re.sub('^(?:الزبون |الراجل |العميل )?(?:خد|اخد|اشتري مني|خد مني) ','بعت ',q)
         q=re.sub('^(?:بص |يا ريس |من فضلك |عايزك |عايز اعرف |طب قولي )+','',q)
@@ -122,6 +136,11 @@ class Assistant:
         self.pending={k:v for k,v in self.pending.items() if time.monotonic()-v[0]<300}
         token=b.get('token')
         proposal=self.pending.pop(token,None)
+        if response:
+            if proposal:response+='\nلغيت طلب التعديل المعلّق، مفيش حاجة اتغيرت.'
+            return self.record(msg,response,ids=ids,op='دردشة')
+        if q in ('موضوع جديد','نبدا من جديد','انسي اللي فات'):
+            return self.record(msg,'تمام، نبدأ من جديد.',op='دردشة')
         if q in ('ايوه','ايوا','اكد','تمام','نفذ','اه','ماشي','اكد العمليه','ايوه اكد','اوك','موافق'):
             if not proposal:return self.record(msg,'مفيش عملية مستنية تأكيد دلوقتي. قولّي عايز تعمل إيه؟',ids=ids)
             try:event=s.change(proposal[1])
@@ -139,9 +158,8 @@ class Assistant:
             count=next((WORDS.get(w) or int(w) for w in q.split() if w in WORDS or w.isdigit()),None)
             if count and d['op'] in ('خصم','زيادة','سعر'):
                 return self.proposal(msg,x,d['op'],count,count if d['op']=='سعر' else d.get('price'))
-        if q in ('اهلا','ازيك','اهلا يا ملك','السلام عليكم','صباح الخير','مساء الخير','ازيك يا ملك','هاي','يا ملك','صباح الفل'):
-            return self.record(msg,'أهلاً يا حاج 👑 معاك المَلِك. قولّي اسم القطعة أو كودها، أو ابعتلي صورة العلبة. أقدر أقارن الأنواع وأحسبلك تمن الكمية كمان.',ids=ids)
-        if q in ('شكرا','تسلم','كتر خيرك','تسلم يا ملك'):return self.record(msg,'تحت أمرك يا حاج. نكمّل على نفس القطعة ولا نشوف حاجة تانية؟',ids=ids)
+        if re.match('^(احكيلي|قول نكته|قولي نكته|كلمني عن|نتكلم|ندردش|انا حاسس|انا زهقان|انت بتحب|ايه رايك في يوم|بتحب|النهارده يوم|الجو عامل|انت فاكرني|فاكرني|ازاي حالك)',q) and not re.search('بكام|سعر|موجود|متاح|متوفر|رصيد|عندي|#',q):
+            return self.smalltalk(msg,ids)
         if re.search(r'^(ازاي|اشرح|فهمني|انصحني|ليه |ايه رايك|يعني ايه|اقول ايه|اختار انهي|تنصحني|محتاج مساعدتك)',q):
             return self.discuss(msg,ctx)
         if re.search('بتعمل ايه|تقدر تعمل ايه|تساعدني|مساعده|اعمل ايه',q):
@@ -153,6 +171,17 @@ class Assistant:
             if not s.logs:return self.record(msg,'لسه مفيش تعديلات.')
             e=s.logs[max(s.logs)]
             return self.record(msg,e['op']+' • '+e['time'],[s.parts[e['after']['id']]])
+        country_count=re.fullmatch(r'(?:تقولي |قوللي )?(?:عندي |عندنا )?(?:كام|كم|عدد) (قطعه|صنف|القطع|الاصناف) (?:عندي |عندنا )?(?:من )?(?:النوع )?(?:ال)?(ياباني|صيني|تايواني|كوري|تركي|مصري|تايلاندي|هندي|الماني)(?:ه)?(?: عندي| عندنا)?',q)
+        if country_count:
+            origin=country_count[2]
+            pool=ctx or list(s.parts.values())
+            matching=[x for x in pool if not x.get('archived') and (origin==s.norm(x.get('origin')) or origin in s.norm(x.get('brand')).split())]
+            total=sum(x['qty'] or 0 for x in matching)
+            unknown=sum(x['qty'] is None for x in matching)
+            scope='في الاختيارات اللي فاتت' if ctx else 'في المحل'
+            reply=f"{scope}، النوع {origin} فيه {len(matching):,} صنف بإجمالي {total:,} قطعة مسجلة."
+            if unknown:reply+=f" وفيه {unknown} صنف رصيده محتاج جرد."
+            return self.record(msg,reply,matching[:6],op='إجمالي',ids=ids)
         if re.search('كام (صنف|قطعه) (عندي|في المحل)|عدد الاصناف',q):
             active=[x for x in s.parts.values() if not x.get('archived')]
             return self.record(msg,f"فيه {len(active):,} سجل، منهم {sum(bool(x['qty']) for x in active):,} متاح و{sum(x['qty']==0 for x in active):,} خلص و{sum(x['qty']==None for x in active):,} محتاج جرد.")
@@ -234,9 +263,15 @@ class Assistant:
         if op=='نواقص':follow=True
         if simple and query and not explicit and not any(query==s.norm(x.get('alias')) for x in s.parts.values() if x.get('alias')):
             query=' '.join(w[2:] if w.startswith('ال') and len(w)>4 and w!='النترا' else w for w in query.split())
+        if not follow and not explicit and not op and not re.search(r'[0-9a-z#]|بكام|سعر|موجود|متوفر|عندي|عندنا|دور|ابحث|هات|قطعه|قطع|رصيد|متاح|وريني|مخزون|موديل|عربيه|فلتر|تيل|طلمبه|طرمبه|فانوس|دسك|دبرياج',q):
+            known=any(len(w)>=3 and w in s.vocabulary and w not in ('اللي','انا','علي','كده','كدا','يوم','ايه','انت','بتاع','فيه','كل','حاجه') for w in query.split())
+            if not known and (len(words)>1 or q in ('نكتة','نكته','احكيلي','كلمني','زهقان')):
+                return self.smalltalk(msg,ids)
         candidates=ctx if follow else (s.search(query,limit=6)['items'] if query else [])
         ai=False
         plan={}
+        if not op and candidates and not candidates[0].get('similar') and not follow and (explicit or query==q or re.fullmatch(r'[a-z0-9 -]+',query)):
+            op='بحث'
         # Free phrasing is parsed against local documents. Numeric mutations always need a second turn.
         if not op or op=='إضافة' or (not follow and not explicit and (not simple or not candidates or candidates[0]['similar'])):
             docs=[[x['name'][:72],x['code'],x['brand'],x['qty'],x['price']] for x in (candidates or ctx)[:5]]
@@ -257,7 +292,7 @@ Return JSON. op بحث for stock questions, خصم sold units, زيادة delive
         if op=='دردشة':
             reply=plan.get('reply','')
             if not reply or re.search(r'\d|تم |خصمت|زودت|عدلت|متاح',reply):reply='أنا معاك. تحب أدور على قطعة ولا نراجع الرصيد؟'
-            return self.record(msg,reply,ids=ids,ai=ai)
+            return self.record(msg,reply,ids=ids,ai=ai,op='دردشة')
         if op=='تراجع':return self.record(msg,'اكتب «رجع آخر تعديل» عشان أراجع الحركة معاك.',ids=ids)
         if op=='إضافة':
             draft=dict(name=plan.get('q') or clean,qty=plan.get('n') or count or 1,price=plan.get('price') or pricing or '',brand=brand or '')

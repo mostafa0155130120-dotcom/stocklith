@@ -24,14 +24,29 @@ class Pairing:
             if self.server:self.server.should_exit=True
             self.server=None
 
+    def status(self):
+        left=max(0,int(self.expires-time.monotonic()))
+        return dict(active=bool(left),connected=bool(left and self.session),seconds=left)
+
     def start(self,app,test=False):
         self.stop()
         host=next((ip for ip in socket.gethostbyname_ex(socket.gethostname())[2]
                    if ipaddress.ip_address(ip).is_private and not ip.startswith(('127.','169.254.'))),None)
         if test:host='127.0.0.1'
+        else:
+            try:
+                with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as probe:
+                    # Ask Windows which adapter owns the default route. No datagram is sent.
+                    probe.connect(('192.0.2.1',80))
+                    ip=probe.getsockname()[0]
+                    if ipaddress.ip_address(ip).is_private and not ip.startswith(('127.','169.254.')):host=ip
+            except OSError:pass
         if not host:return JSONResponse({'detail':'وصّل الكمبيوتر بالواي فاي الأول'},400)
         sock=socket.socket()
-        sock.bind((host,0))
+        try:sock.bind((host,0))
+        except OSError:
+            sock.close()
+            return JSONResponse({'detail':'تعذر فتح الربط، راجع اتصال الشبكة'},400)
         self.origin='http://'+host+':'+str(sock.getsockname()[1])
         self.ticket=secrets.token_urlsafe(32)
         self.expires=time.monotonic()+1800

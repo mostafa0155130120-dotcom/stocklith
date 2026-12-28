@@ -29,7 +29,8 @@ for name,path in {
     'e5.onnx':'Xenova/multilingual-e5-small/resolve/main/onnx/model_quantized.onnx',
     'tokenizer.json':'Xenova/multilingual-e5-small/resolve/main/tokenizer.json',
     'clip.onnx':'Xenova/clip-vit-base-patch32/resolve/main/onnx/vision_model_quantized.onnx',
-    'whisper.bin':'ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin'
+    'whisper.bin':'ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin',
+    'turbo.bin':'ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin'
 }.items():download(hf+path,ai/name)
 download('https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.2/whisper-bin-x64.zip',ai/'voice.zip')
 with zipfile.ZipFile(ai/'voice.zip') as archive:

@@ -99,7 +99,8 @@ def scan(image):
     with tempfile.TemporaryDirectory() as tmp:
         path=Path(tmp)/'page.png'
         image.save(path)
-        raw=subprocess.check_output(['node','ocr.cjs',str(path)],timeout=100,creationflags=subprocess.CREATE_NO_WINDOW)
+        node=Path(__file__).resolve().parent/'runtime'/'node.exe'
+        raw=subprocess.check_output([node if node.exists() else 'node','ocr.cjs',str(path)],timeout=100,creationflags=subprocess.CREATE_NO_WINDOW)
         return parse(raw.decode('utf8'))
 
 def read(shop,photo):
@@ -128,5 +129,11 @@ def read(shop,photo):
         proof['crop']=jpeg(image.crop((0,max(0,proof['top']-14),image.width,min(image.height,proof['bottom']+14))))
         line['proof']=proof
         line['warning']=bool(line.get('warning') or not proof['located'] or line['qty']!=proof['qty'] or line['cost']!=proof['cost'])
+        # Only prefer a mirrored pair when the row total agrees, the columns
+        # are located and the vision interpretation looks inverted.
+        if (proof['located'] and line['qty']>line['cost'] and
+                line['qty']==proof['cost'] and line['cost']==proof['qty'] and
+                abs(line['total']-proof['total'])<.01):
+            line.update(qty=proof['qty'],cost=proof['cost'],warning=True)
     return data
 

@@ -4,6 +4,18 @@ Local-first inventory assistant for an Egyptian auto parts counter. Search by co
 
 ## الاستخدام اليومي
 
+### الكلام مع المَلِك
+
+- قول «عامل إيه يا ملك؟» أو «صباح الفل» وهيرد من غير ما يفتح بحث. بعد كده جرّب «عندي فلتر زيت بكام؟» و«طب التاني؟». لو فيه تعديل مستني تأكيد وانت بدأت دردشة، الطلب بيتلغي احتياطيًا. اكتب «موضوع جديد» لمسح سياق الاختيار.
+- اضغط الميكروفون واستنى مؤشر الصوت، اتكلم بالمصري، واضغط إيقاف. اختار الميكروفون من القائمة لو محتاج تغيّره. اسمع التسجيل وراجع مسودة الكلام، خصوصًا الأرقام والأكواد، قبل الإرسال. مفيش إرسال تلقائي. التسجيل المباشر لحد ٢٥ ثانية. الموبايل على HTTP ممكن يفتح اختيار ملف صوتي بدل التسجيل المباشر.
+- من «ربط الموبايل» افتح كود جديد وامسحه بكاميرا الموبايل على نفس الشبكة الموثوقة. الكود للاستخدام مرة واحدة والاتصال لمدة ٣٠ دقيقة. تجديد الكود بيفصل الموبايل القديم. ما تشاركش صورة الكود.
+
+### نسخة ويندوز الخاصة
+
+شغّل `Malek.exe` من نفس المجلد كل مرة. لو عندك نسخة شغالة حافظ على مجلد `data` وخد نسخة احتياطية قبل نقل أي ملفات. النسخة المضغوطة الخاصة فيها بيانات أصناف المحل وقت التجهيز. أول تشغيل لقاعدة فارغة يقرأ `opening.gz` لو موجود. البيانات القائمة لها الأولوية. الأرشيف وسجل الحركات والمحادثات مش جوه ملف البداية، استخدم النسخ الاحتياطي لو بتنقل قاعدة كاملة.
+
+على كمبيوتر جديد فقط، فك الضغط وشغّل `Install.cmd` للتثبيت في حسابك وإنشاء اختصار أو افتح `Malek.exe` مباشرة. حزمة ويندوز بتشمل Python وNode. الاستنتاج التوليدي وقراءة الصور بالموديل محتاجين Ollama وQwen على الكمبيوتر. لو بتبني من السورس اتبع التعليمات تحت.
+
 - **البحث** اكتب اسم القطعة أو الكود. النتائج القريبة في المعنى اقتراحات تحتاج مراجعة. من تفاصيل القطعة سجّل اسمًا دارجًا أو أكواد البدائل أو العربيات المتوافقة بعد مراجعتها.
 - **المَلِك** جرّب «قارن بينهم»، «لو بعت اتنين هيفضل كام؟»، «نقص واحدة من #1»، أو «بعت واحدة من #1 واتنين من #2». راجع الأرقام قبل التأكيد. استخدم صوت المتصفح لو عندك صوت عربي مثبت.
 - **الفواتير والبيع** ارفع صور فاتورة واحدة أو PDF لحد ١٢ صفحة. اكتب رقم الفاتورة مرة واحدة. راجع كل بند وقارن الكمية وسعر الشراء مع الصورة. زر التبديل يصحح الأعمدة المعكوسة. لو القراءة ناقصة أضف بندًا يدويًا. اكتب الضريبة بالموجب أو الخصم بالسالب وراجع الإجمالي النهائي.
@@ -41,6 +53,8 @@ Open [the local app](http://127.0.0.1:18641). The repository includes synthetic 
 ```
 
 ## Development and checks
+
+Use `python -X utf8 check_conversation.py` for offline social-turn tests that make search and writes fail immediately. These also cover mixed greetings, canceled stock proposals and invalid audio. Dictation uses multilingual Whisper large-v3-turbo Q5 when present and falls back to small when the larger file is absent. Local browser recording requires microphone permission. Voice snippets are processed locally in a temporary directory. The draft must be sent explicitly.
 
 Node.js must remain available for local Arabic and English OCR. PDF pages are rasterized locally with PDFium. Run `python -X utf8 evaluate.py` for 300 synthetic retrieval and intent checks across 50 products and six templates. This test disables generative inference and does not estimate real invoice accuracy. To compile the optional Windows launcher from the project directory, run `csc /target:winexe /out:Malek.exe desktop.cs` in a .NET Framework developer prompt. Python and the local dependencies remain required.
 

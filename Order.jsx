@@ -342,9 +342,9 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
   function commit() {
     run(async () => {
       const result = await api("commit", { ticket: preview.ticket });
-      notify("اتسجلت العملية • " + result.count + " بند");
       reset(kind);
       await refresh();
+      notify("اتسجلت العملية • " + result.count + " بند");
     });
   }
   return (

@@ -90,10 +90,13 @@ keys={}
 vectors={}
 def grams(s):
     return {s[i:i+2] for i in range(len(s)-1)}
+vocabulary=set()
 def index(x):
+    vocabulary.update(norm(str(x.get("name",""))+" "+str(x.get("alias",""))).split())
     vectors[x['id']]=grams(norm(x['name']))
     keys[x['id']]=norm(' '.join(str(x.get(k,'')) for k in 'name code brand origin vehicle alias cat sub fits barcode alternatives'.split()))
 def rebuild():
+    vocabulary.clear()
     keys.clear()
     vectors.clear()
     for x in parts.values():index(x)
@@ -103,8 +106,16 @@ def init():
     reload()
     items=json.loads(gzip.decompress(Path('catalog.gz').read_bytes()))
     if not parts:
+        opening=Path('opening.gz')
+        use_opening=port==18641 and opening.is_file()
+        if use_opening:
+            saved=json.loads(gzip.decompress(opening.read_bytes()))
+            require(saved and all('rev' in x and 'id' in x and 'qty' in x for x in saved),'راجع نسخة افتتاح المخزون')
         with db.cursor().copy('COPY records FROM STDIN') as cp:
-            for i,x in enumerate(items,1):cp.write_row(('part',i,pack(dict(make(x,i),id=i))))
+            if use_opening:
+                for x in saved:cp.write_row(('part',x['id'],pack(x)))
+            else:
+                for i,x in enumerate(items,1):cp.write_row(('part',i,pack(dict(make(x,i),id=i))))
         reload()
     if not (home/'classification-v2').exists():
         (home/'before-classification.gz').write_bytes(snapshot())
@@ -486,7 +497,8 @@ assistant=assistant_local.Assistant(sys.modules[__name__])
 
 @app.post('/api/chat')
 def chat(b:dict):
-    return orders.compound(sys.modules[__name__],b) or assistant.ask(b)
+    clean,_=assistant_local.conversation.route(norm(b['text']))
+    return orders.compound(sys.modules[__name__],dict(b,text=clean)) or assistant.ask(b)
 
 @app.post('/api/mobile')
 def mobile_mode(b:dict):
@@ -501,23 +513,17 @@ async def voice(req:Request):
     require(44<len(raw)<1_100_000,'التسجيل طويل أو فاضي')
     try:
         with wave.open(io.BytesIO(raw)) as wav:
-            require(wav.getnchannels()==1 and wav.getframerate()==16000 and wav.getsampwidth()==2,'راجع صيغة التسجيل')
-    except wave.Error:raise HTTPException(400,'راجع التسجيل')
+            require(wav.getnchannels()==1 and wav.getframerate()==16000 and wav.getsampwidth()==2 and 0<wav.getnframes()<=500000,'راجع صيغة التسجيل')
+    except (wave.Error,EOFError,ValueError):raise HTTPException(400,'راجع التسجيل')
     return await run_in_threadpool(transcribe,raw)
 
 def transcribe(raw):
-    ai=tools/'ai'
-    with tempfile.TemporaryDirectory(dir=home) as tmp:
-        file=Path(tmp)/'voice.wav'
-        file.write_bytes(raw)
-        subprocess.run([ai/'whisper-cli.exe','-m',ai/'whisper.bin','-f',file,'-l','ar','-t','5','-otxt','-nt','-np','-of',Path(tmp)/'words'],timeout=90,check=True,creationflags=subprocess.CREATE_NO_WINDOW,stdout=subprocess.DEVNULL)
-        raw_text=(Path(tmp)/'words.txt').read_text('utf8').strip()
-        # Correct word boundaries and common transcription noise. Never change digits.
-        text=re.sub(r'^و?عند\s+ي(?=[ء-ي])','عندي ',raw_text)
-        text=re.sub(r'\b(?:اين دي|عن دي|عن دى)\b','عندي',text)
-        text=re.sub(r'\bبي?كام[يل]?\s*[؟?]?$','بكام',text)
-        text=re.sub(r'(فلتر|طلمبة|طرمبة|مقاس) زيط[ةه]?',r'\1 زيت',text)
-        return {'text':text,'transcript':raw_text}
+    from speech import recognize
+    return recognize(raw,tools/'ai',home)
+
+@app.get('/api/pair-status')
+def pair_status():
+    return pairing.status()
 
 app.mount('/',StaticFiles(directory='web',html=True))
 if __name__=='__main__':
