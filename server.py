@@ -420,11 +420,13 @@ def needs():
     ws=wb.active
     ws.sheet_view.rightToLeft=True
     ws.append(['الصنف','الكود','النوع','الرصيد','حد التنبيه','كمية مقترحة'])
+    row=1
     for x in list(parts.values()):
         minimum=x.get('minimum',2)
         if not x.get('archived') and x['qty'] is not None and x['qty']<=minimum:
             ws.append([x['name'],x['code'],x['brand'],x['qty'],minimum,minimum+1-x['qty']])
-            for col in (1,2,3):ws.cell(ws.max_row,col).data_type='s'
+            row+=1
+            for col in (1,2,3):ws.cell(row,col).data_type='s'
     ws.column_dimensions['A'].width=55
     for key in 'BCDEF':ws.column_dimensions[key].width=22
     buf=io.BytesIO()
