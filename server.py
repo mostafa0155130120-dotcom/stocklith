@@ -67,6 +67,7 @@ import offline,asyncio
 from fastapi import WebSocket
 from contextvars import ContextVar
 access=ContextVar('access',default='manager')
+actor=ContextVar('actor',default='الكمبيوتر')
 pairing=mobile.Pairing(home)
 license_info=offline.entitlement(home)
 ram=offline.capacity()
@@ -226,6 +227,8 @@ async def auth(req,call):
     if not local:
         if not license_info['active']:return JSONResponse({'detail':'محتاج تفعيل'},403)
         access.set(pairing.role_for(req) or 'viewer')
+        device=pairing.devices.get(mobile.digest(req.cookies.get('mobile','')),{})
+        actor.set(device.get('name','موبايل')+' '+device.get('id','')[:4])
         return await pairing.handle(req,call)
     access.set('manager')
     if req.headers.get('host')!=url[7:] or req.method=='POST' and req.headers.get('origin')!=url:return Response(status_code=403)
@@ -330,7 +333,7 @@ def write_change(b,event_id=None):
     require(x['qty']==None or type(x['qty'])==int and 0<=x['qty']<1e9,'الرصيد مش كفاية أو العدد غلط')
     require(x['price']==None or type(x['price']) in (float,int) and 0<=x['price']<1e10,'السعر غير صالح')
     x['rev']=(old or {}).get('rev',0)+1
-    e=dict(id=event_id or max(logs,default=0)+1,op=op,before=old,after=x,time=datetime.datetime.now().isoformat(' ',timespec='seconds'))
+    e=dict(device=actor.get(),id=event_id or max(logs,default=0)+1,op=op,before=old,after=x,time=datetime.datetime.now().isoformat(' ',timespec='seconds'))
     put('part',x)
     put('log',e)
     return e
@@ -556,10 +559,16 @@ def chat(b:dict):
 
 @app.post('/api/mobile')
 def mobile_mode(b:dict):
+    if b.get('decision'):return pairing.decision(b)
     if b.get('revoke'):return pairing.revoke(b['revoke'])
     if b.get('start'):return pairing.start(app,port==18643,b)
     pairing.stop()
     return True
+
+@app.post('/api/pronunciation')
+def pronunciation(b:dict):
+    import speech
+    return speech.learn(home,b) if b else speech.dictionary(home)
 
 @app.post('/api/voice')
 async def voice(req:Request):

@@ -24,6 +24,7 @@ run('npm.cmd','run','build')
 shutil.copytree('node_modules/@embedded-postgres/windows-x64/native','runtime/native',dirs_exist_ok=True)
 for w in (400,500,700,800):
     shutil.copy(f'node_modules/@fontsource/tajawal/files/tajawal-arabic-{w}-normal.woff2',f'web/{w}.woff2')
+download('https://raw.githubusercontent.com/snakers4/silero-vad/master/src/silero_vad/data/silero_vad.onnx',ai/'vad.onnx')
 hf='https://huggingface.co/'
 for name,path in {
     'e5.onnx':'Xenova/multilingual-e5-small/resolve/main/onnx/model_quantized.onnx',

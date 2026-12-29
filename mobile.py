@@ -39,19 +39,27 @@ class Pairing:
         self.ticket=''
         self.latest=None
         self.counter=0
+        self.pin=''
+        self.request=None
+        self.failures=0
+        self.deadline=0
         self.role='viewer'
         self.remember=False
         self.path=home/'devices.json'
         if self.path.is_file():
             self.devices={k:v for k,v in json.loads(self.path.read_text()).items() if v['until']>time.time()}
     def persist(self):
-        self.path.write_text(json.dumps({k:v for k,v in self.devices.items() if v['remember']}))
+        tmp=self.path.with_suffix('.tmp')
+        tmp.write_text(json.dumps({k:v for k,v in self.devices.items() if v['remember']}))
+        tmp.replace(self.path)
     def stop(self,forget=True):
         with self.lock:
             self.expires=0
             self.origin=''
             self.ticket=''
             self.latest=None
+            self.request=None
+            self.pin=''
             if forget:
                 self.devices.clear()
                 self.persist()
@@ -61,7 +69,11 @@ class Pairing:
         with self.lock:
             left=max(0,int(self.expires-time.time()))
             rows=[dict(id=v['id'],name=v['name'],role=v['role'],trusted=v['remember']) for v in self.devices.values() if v['until']>time.time()]
-            return dict(active=bool(left),connected=bool(left and rows),seconds=left,devices=rows,fingerprint=self.fingerprint,origin=self.origin)
+            ttl=max(0,int(self.deadline-time.time())) if self.ticket else 0
+            pending=None
+            if self.request and not self.request['approved'] and self.request['until']>time.time():
+                pending={k:self.request[k] for k in ('id','name','match')}
+            return dict(code=self.pin if ttl and not self.request else '',ticketSeconds=ttl,requested=pending,role=self.role,active=bool(left),connected=bool(left and rows),seconds=left,devices=rows,fingerprint=self.fingerprint,origin=self.origin)
     def revoke(self,id):
         with self.lock:
             self.devices={k:v for k,v in self.devices.items() if v['id']!=id}
@@ -70,7 +82,11 @@ class Pairing:
     def start(self,app,test=False,options=None):
         b=options or {}
         with self.lock:
-            if b.get('renew'):self.stop()
+            if b.get('renew'):
+                self.devices.clear()
+                self.persist()
+                self.ticket=''
+                self.request=None
             if not self.server or time.time()>=self.expires:
                 self.stop(False)
                 host='127.0.0.1' if test else None
@@ -104,6 +120,9 @@ class Pairing:
                 self.expires=time.time()+1800
                 expire()
             self.ticket=secrets.token_urlsafe(32)
+            self.pin=f'{secrets.randbelow(1000000):06d}'
+            self.request=None
+            self.failures=0
             self.deadline=time.time()+180
             self.role=b.get('role') if b.get('role') in ('manager','seller') else 'viewer'
             self.remember=bool(b.get('remember'))
@@ -113,30 +132,65 @@ class Pairing:
         if time.time()>self.expires or req.headers.get('host')!=self.origin.split('://')[-1]:return None
         row=self.devices.get(digest(req.cookies.get('mobile','')))
         return row['role'] if row and row['until']>time.time() else None
+    def decision(self,b):
+        with self.lock:
+            if not self.request or self.request['id']!=b.get('decision') or self.request['until']<=time.time():
+                return JSONResponse({'detail':'طلب الربط انتهى، اعمل كود جديد'},409)
+            if b.get('allow') is True:
+                self.request['approved']=True
+            else:
+                self.request=None
+            return self.status()
+
+    def connect(self,data,req):
+        now=time.time()
+        def error(text):return JSONResponse({'detail':text},403)
+        with self.lock:
+            poll=data.get('poll')
+            if poll:
+                if not self.request or self.request['until']<now or digest(str(poll))!=self.request['secret']:
+                    return error('الطلب انتهى أو اترفض. اطلب كود جديد من الكمبيوتر.')
+                if not self.request['approved']:
+                    return JSONResponse({'match':self.request['match']})
+                agent=self.request['agent']
+                self.request=None
+                token=secrets.token_urlsafe(32)
+                age=30*86400 if self.remember else 1800
+                name=self.device_name(agent)
+                self.devices[digest(token)]=dict(name=name,role=self.role,id=secrets.token_hex(8),remember=self.remember,until=now+age)
+                self.persist()
+                response=JSONResponse({'paired':True,'role':self.role})
+                response.set_cookie('mobile',token,httponly=True,secure=self.origin.startswith('https:'),samesite='strict',max_age=age,path='/')
+                return response
+            if not self.ticket or now>self.deadline:
+                if self.role_for(req):return JSONResponse({'paired':True})
+                return error('الكود اتستخدم أو انتهى. اختار كود جديد من الكمبيوتر.')
+            provided=str(data.get('ticket') or data.get('code') or '').translate(str.maketrans('٠١٢٣٤٥٦٧٨٩','0123456789'))
+            expected=self.ticket if data.get('ticket') else self.pin
+            if not provided.isascii() or not secrets.compare_digest(expected,provided):
+                self.failures+=1
+                if self.failures>=5:self.ticket=''
+                return error('راجع الكود المكوّن من ٦ أرقام.' if self.ticket else 'محاولات كتير، اعمل كود جديد.')
+            self.ticket=''
+            agent=req.headers.get('user-agent','')
+            secret=secrets.token_urlsafe(32)
+            self.request=dict(id=secrets.token_hex(10),name=self.device_name(agent),agent=agent,secret=digest(secret),until=now+120,approved=False,match=f'{secrets.randbelow(10000):04d}')
+            return JSONResponse({'poll':secret,'match':self.request['match']})
+
+    @staticmethod
+    def device_name(agent):
+        return next((w for w in ('iPhone','Android','iPad','Windows','Linux') if w in agent),'متصفح')
     async def handle(self,req,call):
         if time.time()>self.expires or req.headers.get('host')!=self.origin.split('://')[-1]:return Response(status_code=403)
         if req.method=='POST' and req.headers.get('origin')!=self.origin:return Response(status_code=403)
         path=req.url.path
         if path=='/api/pair' and req.method=='POST':
-            data=await req.json()
-            with self.lock:
-                if not str(data.get("ticket","")).isascii() or not self.ticket or time.time()>self.deadline or not secrets.compare_digest(self.ticket,str(data.get('ticket',''))):
-                    return JSONResponse({'detail':'الكود اتستخدم أو انتهى. افتح كود جديد.'},403)
-                self.ticket=''
-                token=secrets.token_urlsafe(32)
-                age=30*86400 if self.remember else 1800
-                agent=req.headers.get('user-agent','')
-                name=next((w for w in ('iPhone','Android','iPad','Windows','Linux') if w in agent),'متصفح')
-                self.devices[digest(token)]=dict(name=name,role=self.role,id=secrets.token_hex(8),remember=self.remember,until=time.time()+age)
-                self.persist()
-                response=JSONResponse(True)
-                response.set_cookie('mobile',token,httponly=True,secure=self.origin.startswith('https:'),samesite='strict',max_age=age)
-                return response
+            return self.connect(await req.json(),req)
         if path.startswith('/api/'):
             role=self.role_for(req)
-            if not role:return JSONResponse({'detail':'امسح كود الربط من الكمبيوتر'},403)
+            if not role:return JSONResponse({'detail':'افتح الربط من الكمبيوتر واكتب الكود هنا.','reason':'pair'},403)
             common=('info','search','version','related','speak','voice','scan','visual')
-            extended=('change','chat','pages','archive','invoice','prepare','commit','revert','handoff')
+            extended=('change','chat','pages','pronunciation','archive','invoice','prepare','commit','revert','handoff')
             if path.removeprefix('/api/') not in common and not (role=='manager' and (path.removeprefix('/api/') in extended or path.startswith('/api/document/'))) and not (role=='seller' and path=='/api/change'):
                 return JSONResponse({'detail':'الصلاحية دي عند المدير بس'},403)
             if role!='manager' and path=='/api/change' and (await req.json()).get('op')!='خصم':

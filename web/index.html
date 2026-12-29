@@ -27,4 +27,51 @@ button.green,.king{background:var(--shop,#08786e)!important;color:white}.voiceba
 .printPart{display:grid;gap:4px;justify-items:center;background:white;color:#111;padding:10px}.printPart svg{width:160px;height:160px}
 @media print{body *{visibility:hidden!important}.printPart,.printPart *{visibility:visible!important}.printPart{position:fixed;inset:0 auto auto 0;width:52mm;font:12pt Arial}.printPart svg{width:34mm;height:34mm}}
 @media(max-width:650px){main.view2>header{display:none}.view2 .chat{gap:7px;padding:9px;height:calc(100dvh - 143px);min-height:460px;box-sizing:border-box}.view2 .chat .scroll{min-height:90px;max-height:none;flex:1}.view2 .chat .suggestions{display:none}.view2 .chat .dictation{gap:4px;padding:0}.view2 .chat .dictation audio{width:148px}.view2 .chat .dictation select{width:125px}.view2 .chat .dictation small{display:none}.view2 .chat .chatHead{justify-content:space-between}.view2 .chat form input{min-width:0;width:100%}.voicebar button,.voicebar select{font-size:14px;padding:4px 8px}.chat .voicebar{justify-content:space-between}}
-</style></head><body><div id="app"></div><script src="/app.js"></script></body></html>
+</style><style>body{background:#f2f6f8;color:#102c40}
+aside{background:linear-gradient(160deg,#102f43,#0c2031 78%);box-shadow:-4px 0 25px #1027390b}
+nav button{transition:background .15s,transform .15s}nav .on{background:#ffd27b}
+.panel,.cats button{box-shadow:0 3px 9px #08223704;border-color:#dce6eb}
+.cats button:hover{transform:translateY(-2px);box-shadow:0 5px 15px #123d4712}
+.hero{padding:27px 30px;background:radial-gradient(ellipse at 0 105%,#176965,transparent 64%),linear-gradient(110deg,#143749,#0f293e)}
+.heroTop,.studio,.audioSetup .words,.voiceContent,.qrPanel,.approval,.joinCard{display:flex;gap:14px;align-items:center}
+.heroTop{justify-content:space-between;margin-bottom:17px}
+.heroTop h2{margin-bottom:0}.heroTop small{color:#bcdbde;font-size:15px;margin-bottom:4px}
+.heroMic{background:#ffd27b;color:#102b3b;border-color:#ffd27b}.heroMic svg{width:25px;height:25px}
+.net{background:#d8f0e6;padding:4px 10px;border-radius:22px;color:#0f695a;font-weight:700}
+.view2 .chat{height:calc(100dvh - 115px);min-height:630px;gap:10px;padding:18px 21px;position:relative}
+.chatHead{justify-content:flex-start}.chatHead button:last-child{margin-inline-start:auto}
+.studio{border-radius:18px;background:linear-gradient(118deg,#124e58,#102a40);padding:16px 20px;color:white;min-height:96px}
+.studio .voiceKey,.joinCard>svg{color:#132e3f;background:#ffd175;border:none;border-radius:50%;width:60px;height:60px;padding:14px;flex-shrink:0}
+.voiceKey svg{width:30px;height:30px}.studio.listen .voiceKey{background:#ff8068;box-shadow:0 0 0 7px #ff806826}
+.voiceContent{flex:1;min-width:0;flex-direction:column;gap:1px;align-items:flex-start}
+.voiceContent b{font-size:21px}.voiceContent span{max-width:100%;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;color:#cfebee;font-size:15px}
+.studio .tune{background:#ffffff15;border:1px solid #ffffff45;color:white}
+.soundLines{height:29px;max-width:100%;display:flex;align-items:center;gap:3px;direction:ltr}
+.soundLines i{flex:1 1 4px;min-width:1px;width:4px;background:#65e5c6;border-radius:3px;transition:height 75ms}
+.voiceProblem,.approval{border-radius:14px;padding:10px 14px;background:#fff1d9;color:#704800}
+.voiceProblem audio{display:block;max-width:100%}
+.audioSetup{z-index:4;background:white;color:#142d40;box-shadow:0 10px 40px #152c4240;border:1px solid #dce5eb;padding:16px;position:absolute;top:163px;left:20px;max-width:min(630px,94%);max-height:55vh;overflow:auto;border-radius:16px}
+.audioSetup audio{height:38px;margin:8px 0}.audioSetup .words{gap:6px;flex-wrap:wrap}.audioSetup .words input{min-width:120px}
+.chat .scroll{background:#f6f9fb;border-radius:16px;padding:14px}.darkMode .chat .scroll{background:#102534}
+.chat .answer{border:1px solid #d8e8e5;border-right:4px solid #12a18a}
+.chat .answer .replay{background:transparent;border-color:#b9ded6;color:#07836c}
+.chat .suggestions button{border-radius:30px;padding:5px 13px;font-size:15px}
+.chat form input{min-width:0}.chat form>button{min-height:46px}.voicebar{background:transparent;padding:0}
+.connectPage{margin:0;display:grid;min-height:100dvh;place-items:center;background:linear-gradient(140deg,#0e273b,#13565d);padding:22px;max-width:none}
+.joinCard,.approval{flex-direction:column;text-align:center;align-items:center}
+.joinCard{width:min(100%,400px);background:white;color:#112e41;border-radius:24px;padding:26px 21px}
+.joinCard form{display:grid;gap:12px;width:100%}.joinCard p,.qrPanel p{color:#546778}
+.codeInput,.pairNumber{letter-spacing:6px;font:bold 30px/1.5 Consolas,monospace;text-align:center;direction:ltr}
+.pairNumber{display:block;padding:4px 12px;border-radius:10px;color:#064b49;background:#ddf4ed;margin:10px auto;max-width:250px}
+.qrPanel{width:100%;background:#f5f9fa;color:#102a40;border:1px solid #dee9ee;border-radius:18px;justify-content:center;gap:38px;padding:18px}
+.qrPanel h3{font-size:23px}.qrPanel strong{display:block;margin-top:15px}.pairbox .qrPanel svg.phonecode{width:min(315px,68vw)}
+@media(max-width:750px){
+.hero{padding:17px}.heroTop{gap:6px}.heroTop h2{font-size:19px}.heroTop small{font-size:12px}.heroMic{font-size:14px;padding:8px;gap:3px}.heroMic svg{width:17px}
+.view2 .chat{height:calc(100dvh - 140px);min-height:540px;gap:7px;padding:10px}
+.chatHead button{padding:6px 9px;font-size:14px}.chatHead svg{width:18px}.chatHead{gap:4px}
+.studio{gap:10px;padding:11px;min-height:76px}.studio .voiceKey{height:46px;width:46px;padding:9px}.voiceContent b{font-size:16px}.voiceContent span{font-size:12px}
+.studio .tune{padding:7px;font-size:13px}.soundLines{gap:1px}
+.audioSetup{left:3%;top:124px}.chat form>button{font-size:14px;padding:6px}.chat form>button svg{width:17px}.voicebar label,.voicebar button{font-size:13px}
+.qrPanel{flex-direction:column;gap:12px;padding:12px}.qrPanel strong{font-size:16px}.chat .scroll{padding:8px}
+}
+</style><style>.pairbox .qrPanel svg.phonecode{width:min(360px,65vw)!important;height:min(360px,65vw)!important;aspect-ratio:1/1;flex:0 0 auto;max-width:none}.qrPanel{flex-wrap:wrap}</style></head><body><div id="app"></div><script src="/app.js"></script></body></html>

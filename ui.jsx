@@ -93,7 +93,9 @@ async function api(path, data) {
           body: data instanceof File ? data : JSON.stringify(data),
         },
   );
-  let value = await r.json();
+  let value = await r.json().catch(() => ({
+    detail: "تعذر الاتصال. افتح البرنامج من الكمبيوتر وجرب تاني.",
+  }));
   if (!r.ok) throw Error(value.detail || "راجع العملية");
   return value;
 }
@@ -114,7 +116,7 @@ function photo(file, cb) {
 function App() {
   const [order, O] = useState({ kind: "توريد", rows: [] }),
     [related, Y] = useState([]),
-    [speak, VV] = useState(localStorage.malekSpeak === "1");
+    [speak, VV] = useState(localStorage.malekSpeak !== "0");
   const [rate, setRate] = useState(Number(localStorage.rate || 1)),
     [talking, talk] = useState(false),
     [hands, handsMode] = useState(false),
@@ -124,6 +126,42 @@ function App() {
     [inbox, setInbox] = useState(""),
     [phoneRole, role] = useState("viewer"),
     [remember, trust] = useState(false);
+  const [phoneCode, codeInput] = useState(""),
+    [matching, matchCode] = useState(""),
+    [pairError, pairProblem] = useState(""),
+    [joining, joinBusy] = useState(false);
+  const [audioError, audioProblem] = useState(""),
+    [output, setOutput] = useState(localStorage.malekOutput || ""),
+    [outputs, listOutputs] = useState([]),
+    [replyFile, replyUrl] = useState(""),
+    [latency, timing] = useState(null),
+    [lastTurn, heard] = useState(""),
+    [dictMode, modeChange] = useState(false),
+    [waveform, waveformSet] = useState(Array(38).fill(0)),
+    [lexicon, lex] = useState({}),
+    [help, showHelp] = useState(false);
+  const oneShot = useRef(false),
+    pairSerial = useRef(0),
+    voiceSerial = useRef(0),
+    voiceText = useRef(""),
+    lockSend = useRef(false);
+  useEffect(
+    () => () => {
+      if (replyFile) URL.revokeObjectURL(replyFile);
+    },
+    [replyFile],
+  );
+  useEffect(() => {
+    if (!talking) return;
+    const t = setInterval(() => {
+      const a = source.current?.meter;
+      if (!a) return;
+      const v = new Uint8Array(a.frequencyBinCount);
+      a.getByteFrequencyData(v);
+      waveformSet(Array.from({ length: 38 }, (_, i) => v[i * 2] / 245));
+    }, 80);
+    return () => clearInterval(t);
+  }, [talking]);
   const loop = useRef(false),
     source = useRef(null),
     sound = useRef(null),
@@ -146,12 +184,16 @@ function App() {
   }
   function unlockAudio() {
     try {
-      sound.current ||= new AudioContext();
+      if (!sound.current || sound.current.state === "closed")
+        sound.current = new (
+          window.AudioContext || window.webkitAudioContext
+        )();
       sound.current.resume();
     } catch {}
   }
   function mute() {
     ++runId.current;
+    window.speechSynthesis?.cancel();
     if (source.current) {
       source.current.onended = null;
       source.current.stop();
@@ -160,6 +202,8 @@ function App() {
     talk(false);
   }
   function finishVoice() {
+    ++voiceSerial.current;
+    oneShot.current = false;
     loop.current = false;
     handsMode(false);
     mute();
@@ -293,6 +337,11 @@ function App() {
       };
       socket.onclose = (event) => {
         if (!ended && mobile && event.code === 1008) {
+          finishVoice();
+          connected(false);
+          context.current = [];
+          approval.current = null;
+          go(0);
           I(null);
           M([]);
           R({ items: [] });
@@ -331,7 +380,8 @@ function App() {
         context.current = i.chats.at(-1)?.ids || [];
       }
     } catch (e) {
-      if (e.message === "اكتب كلمة المرور") K(true);
+      if (mobile) pairProblem(e.message);
+      else if (e.message === "اكتب كلمة المرور") K(true);
       else notify(e.message);
     }
   }
@@ -344,8 +394,8 @@ function App() {
       }
       const ticket = location.hash.split("#pair=")[1];
       if (ticket) {
-        history.replaceState(null, "", "/");
-        await api("pair", { ticket });
+        await joinPair({ ticket });
+        return;
       }
       await refresh(true);
     }
@@ -435,8 +485,11 @@ function App() {
   useEffect(() => {
     draft.current = line;
   }, [line]);
-  async function ask(text) {
+  async function ask(text, byVoice = false) {
+    if (lockSend.current) return;
+    if (!byVoice && speak) unlockAudio();
     if (busy || decoding || recording || !text.trim()) return;
+    lockSend.current = true;
     dictate(null);
     audioUrl("");
     L("");
@@ -451,7 +504,7 @@ function App() {
       approval.current = m.token || null;
       if (m.changed) await refresh();
       if (m.batch) quick("أوامر", m.batch);
-      if (currentTab.current === 2 && (speak || loop.current))
+      if (currentTab.current === 2 && (speak || loop.current || byVoice))
         read(
           m.answer +
             (m.token && loop.current ? " قول أكّد العملية، أو إلغاء." : ""),
@@ -462,12 +515,16 @@ function App() {
     } catch (e) {
       notify(e.message);
     } finally {
+      lockSend.current = false;
       B(false);
     }
   }
   async function read(text) {
     mute();
     unlockAudio();
+    audioProblem("");
+    replyUrl("");
+    voiceText.current = text;
     const id = runId.current;
     talk(true);
     try {
@@ -478,13 +535,32 @@ function App() {
       });
       if (!r.ok) throw Error((await r.json()).detail);
       const ac = sound.current;
-      const buffer = await ac.decodeAudioData(await r.arrayBuffer());
+      const raw = await r.arrayBuffer();
+      if (id !== runId.current) return;
+      replyUrl(URL.createObjectURL(new Blob([raw], { type: "audio/wav" })));
+      if (output && ac?.setSinkId)
+        try {
+          await ac.setSinkId(output);
+        } catch {
+          setOutput("");
+          localStorage.removeItem("malekOutput");
+        }
+      const buffer = await ac.decodeAudioData(raw);
+      if (ac.state !== "running")
+        await Promise.race([
+          ac.resume(),
+          new Promise((done) => setTimeout(done, 800)),
+        ]);
       if (id !== runId.current) return;
       if (ac.state !== "running") throw Error("اضغط اسمع الرد لتفعيل السماعة");
       const node = ac.createBufferSource();
       node.buffer = buffer;
       node.playbackRate.value = rate;
-      node.connect(ac.destination);
+      const monitor = ac.createAnalyser();
+      monitor.fftSize = 512;
+      node.meter = monitor;
+      node.connect(monitor);
+      monitor.connect(ac.destination);
       node.onended = () => {
         if (id === runId.current) {
           source.current = null;
@@ -496,8 +572,31 @@ function App() {
       node.start();
     } catch (err) {
       if (id === runId.current) {
+        const local = window.speechSynthesis
+          ?.getVoices()
+          .find((v) => v.localService && v.lang.startsWith("ar"));
+        if (local) {
+          const u = new SpeechSynthesisUtterance(text);
+          u.voice = local;
+          u.lang = local.lang;
+          u.rate = rate;
+          u.onend = () => {
+            if (id === runId.current) {
+              talk(false);
+              resumeLoop();
+            }
+          };
+          u.onerror = () => {
+            if (id === runId.current) {
+              finishVoice();
+              audioProblem("الصوت مش متاح. جرّب اختبار السماعة.");
+            }
+          };
+          speechSynthesis.speak(u);
+          return;
+        }
         finishVoice();
-        notify(err.message);
+        audioProblem(err.message || "افتح الرد الصوتي من المشغّل");
       }
     }
   }
@@ -512,6 +611,7 @@ function App() {
   }
   const voiceFile = useRef();
   async function decodeSpeech(blob) {
+    const epoch = voiceSerial.current;
     if (!blob || decoding || busy) return;
     if (blob.size > 10000000) return notify("اختار تسجيل أصغر من ١٠ ميجا");
     dictate(null);
@@ -561,14 +661,23 @@ function App() {
         "voice",
         new File([buffer], "audio.wav", { type: "audio/wav" }),
       );
-      if (currentTab.current !== 2) return;
-      if (loop.current) {
+      if (currentTab.current !== 2 || epoch !== voiceSerial.current) return;
+      timing(result.seconds);
+      heard(result.text);
+      if (loop.current || oneShot.current) {
+        const once = oneShot.current;
+        oneShot.current = false;
         const spoken = result.text.replace(/[،.؟!]/g, "").trim();
         const key = spoken
           .replace(/[إأآ]/g, "ا")
           .replace(/ّ/g, "")
           .replace(/ة/g, "ه");
-        if (wake && !approval.current && !/^يا ?(?:ال)?ملك/.test(key)) {
+        if (
+          !once &&
+          wake &&
+          !approval.current &&
+          !/^يا ?(?:ال)?ملك/.test(key)
+        ) {
           notify("ابدأ كلامك ب يا ملك");
           resumeLoop();
           return;
@@ -588,8 +697,8 @@ function App() {
           return;
         }
         setTimeout(() => {
-          if (loop.current)
-            askRef.current(key === "اكد العمليه" ? "أكد" : spoken);
+          if ((once || loop.current) && epoch === voiceSerial.current)
+            askRef.current(key === "اكد العمليه" ? "أكد" : spoken, true);
         }, 160);
         return;
       }
@@ -597,8 +706,10 @@ function App() {
       if (!draft.current.trim()) L(result.text);
       notify("راجع الكلام قبل الإرسال");
     } catch (err) {
-      finishVoice();
-      notify(err.message || "مسمعتش كويس، جرب تاني");
+      if (epoch === voiceSerial.current) {
+        finishVoice();
+        audioProblem(err.message || "مسمعتش كويس، جرّب تاني");
+      }
     } finally {
       decoder.close();
       setDecoding(false);
@@ -609,6 +720,8 @@ function App() {
       recorder.current.stop();
       return;
     }
+    audioProblem("");
+    unlockAudio();
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
       return voiceFile.current.click();
     try {
@@ -644,22 +757,29 @@ function App() {
         const ac = new AudioContext(),
           analyser = ac.createAnalyser();
         ac.createMediaStreamSource(stream).connect(analyser);
-        let voiced = 0,
+        let noise = 0.006,
+          voiced = 0,
           last = 0;
         const frame = new Float32Array(analyser.fftSize);
         meter.current = setInterval(() => {
           analyser.getFloatTimeDomainData(frame);
-          if (loop.current) {
+          const levelRms = Math.sqrt(
+            frame.reduce((a, v) => a + v * v, 0) / frame.length,
+          );
+          waveformSet((a) => [...a.slice(1), Math.min(1, levelRms * 13)]);
+          if (loop.current || oneShot.current) {
             const rms = Math.sqrt(
               frame.reduce((sum, v) => sum + v * v, 0) / frame.length,
             );
-            if (rms > 0.016) {
+            if (!voiced || rms < noise)
+              noise = 0.89 * noise + 0.11 * Math.min(0.03, rms);
+            if (rms > Math.max(0.006, Math.min(0.042, noise * 1.9))) {
               voiced++;
               last = performance.now();
             }
             if (
               voiced >= 3 &&
-              performance.now() - last > 1150 &&
+              performance.now() - last > 1050 &&
               rec.state === "recording"
             )
               rec.stop();
@@ -694,7 +814,10 @@ function App() {
         setRecording(true);
         navigator.mediaDevices
           .enumerateDevices()
-          .then((ds) => setMics(ds.filter((d) => d.kind === "audioinput")))
+          .then((ds) => {
+            setMics(ds.filter((d) => d.kind === "audioinput"));
+            listOutputs(ds.filter((d) => d.kind === "audiooutput"));
+          })
           .catch(() => {});
         recTimer.current = setTimeout(() => {
           if (rec.state === "recording") rec.stop();
@@ -709,6 +832,32 @@ function App() {
       notify("فعّل إذن الميكروفون من المتصفح");
     }
   }
+  async function joinPair(credentials) {
+    const current = ++pairSerial.current;
+    joinBusy(true);
+    pairProblem("");
+    try {
+      let v = await api("pair", credentials);
+      const secret = v.poll;
+      while (!v.paired) {
+        matchCode(v.match);
+        await new Promise((done) => setTimeout(done, 1100));
+        if (current !== pairSerial.current) return;
+        v = await api("pair", { poll: secret });
+      }
+      if (current !== pairSerial.current) return;
+      history.replaceState(null, "", "/");
+      matchCode("");
+      codeInput("");
+      go(0);
+      await refresh(true);
+    } catch (e) {
+      matchCode("");
+      pairProblem(e.message);
+    } finally {
+      if (current === pairSerial.current) joinBusy(false);
+    }
+  }
   async function pair(renew = false, add = false) {
     if (pairing) return;
     pairBusy(true);
@@ -719,7 +868,7 @@ function App() {
         remember,
         renew,
       });
-      setStatus(null);
+      setStatus(data.link ? data : null);
       setLink(data.link || "");
     } catch (e) {
       notify(e.message);
@@ -809,6 +958,71 @@ function App() {
       </div>
     );
   if (locked) return <div className="center">{password}</div>;
+  if (!info && mobile)
+    return (
+      <main className="connectPage">
+        <div className="joinCard">
+          <Crown />
+          <strong>ملك الياباني</strong>
+          <h2>
+            {matching ? "مستني موافقة الكمبيوتر" : "اربط الموبايل بالمحل"}
+          </h2>
+          {matching ? (
+            <>
+              <p>اتأكد إن نفس الرقم ظاهر على الكمبيوتر واضغط «موافقة» هناك.</p>
+              <b className="pairNumber">{matching}</b>
+              <button
+                onClick={() => {
+                  ++pairSerial.current;
+                  joinBusy(false);
+                  matchCode("");
+                  history.replaceState(null, "", "/");
+                }}
+              >
+                إلغاء
+              </button>
+            </>
+          ) : (
+            <>
+              <p>
+                من الكمبيوتر افتح ربط الموبايل. اكتب الست أرقام الظاهرة جنب
+                المربع.
+              </p>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  joinPair({ code: phoneCode });
+                }}
+              >
+                <input
+                  className="codeInput"
+                  aria-label="كود الاتصال"
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="------"
+                  value={phoneCode}
+                  onChange={(e) =>
+                    codeInput(e.target.value.replace(/[^0-9٠-٩]/g, ""))
+                  }
+                />
+                <button
+                  className="green"
+                  disabled={joining || phoneCode.length !== 6}
+                >
+                  طلب الاتصال
+                </button>
+              </form>
+              <button onClick={() => refresh(true)}>
+                إعادة الاتصال بجهاز موثوق
+              </button>
+            </>
+          )}
+          {(pairError || notice) && (
+            <p className="voiceProblem">{pairError || notice}</p>
+          )}
+        </div>
+      </main>
+    );
   if (!info)
     return (
       <div className="center">
@@ -1326,7 +1540,33 @@ function App() {
         {tab === 0 && (
           <>
             <div className="hero">
-              <h2>اسم القطعة أو كودها؟</h2>
+              <div className="heroTop">
+                <div>
+                  <small>
+                    المخزون المحلي · {info.embeddings.toLocaleString("en-US")}{" "}
+                    صنف
+                  </small>
+                  <h2>بتدوّر على إيه النهارده؟</h2>
+                </div>
+                {info.role === "manager" && (
+                  <button
+                    className="heroMic"
+                    onClick={() => {
+                      go(2);
+                      unlockAudio();
+                      setTimeout(() => {
+                        if (currentTab.current === 2) {
+                          oneShot.current = true;
+                          startListening.current();
+                        }
+                      }, 180);
+                    }}
+                  >
+                    <Mic />
+                    اتكلم مع الملك
+                  </button>
+                )}
+              </div>
               {search}
               <div className="flex wrap tools">
                 {!mobile && (
@@ -1572,11 +1812,169 @@ function App() {
                 محادثة جديدة
               </button>
             </div>
+            <div
+              className={
+                "studio " + (recording ? "listen" : talking ? "reply" : "")
+              }
+            >
+              <button
+                type="button"
+                className="voiceKey"
+                title="اتكلم مع الملك"
+                disabled={decoding || busy}
+                onClick={() => {
+                  if (!recording) {
+                    oneShot.current = !loop.current;
+                    unlockAudio();
+                  }
+                  voice();
+                }}
+              >
+                {talking ? <Volume2 /> : <Mic />}
+              </button>
+              <div className="voiceContent" aria-live="polite">
+                <b>
+                  {talking
+                    ? "الملك بيرد عليك"
+                    : recording
+                      ? "سامعك… اسكت ثانية عشان أرد"
+                      : decoding
+                        ? "بفهم كلامك…"
+                        : busy
+                          ? "بجهّز الرد…"
+                          : "اتكلم مع الملك"}
+                </b>
+                {recording || talking ? (
+                  <div className="soundLines">
+                    {waveform.map((v, i) => (
+                      <i
+                        key={i}
+                        style={{ height: 3 + Math.round(v * 25) + "px" }}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <span>
+                    {lastTurn && !busy
+                      ? "سمعت «" + lastTurn + "»"
+                      : "اسأل عن قطعة أو سعر وأنا هردّ عليك بصوتي"}
+                  </span>
+                )}
+              </div>
+              <button
+                className="tune"
+                onClick={() => {
+                  showHelp(!help);
+                  if (!help)
+                    api("pronunciation", {})
+                      .then(lex)
+                      .catch(() => {});
+                }}
+              >
+                ضبط الصوت
+              </button>
+            </div>
+            {help && (
+              <div className="audioSetup">
+                <div className="flex wrap">
+                  <button
+                    onClick={() =>
+                      read(
+                        "أهلاً يا حاج، أنا الملك. لو سامعني كويس، الميكروفون جاهز للتجربة.",
+                      )
+                    }
+                  >
+                    اختبار السماعة
+                  </button>
+                  {outputs.length > 0 &&
+                    window.AudioContext?.prototype?.setSinkId && (
+                      <select
+                        aria-label="السماعة"
+                        value={output}
+                        onChange={(e) => {
+                          setOutput(e.target.value);
+                          localStorage.malekOutput = e.target.value;
+                          sound.current
+                            ?.setSinkId(e.target.value)
+                            .catch(() => {});
+                        }}
+                      >
+                        <option value="">السماعة الأساسية</option>
+                        {outputs.map((d) => (
+                          <option key={d.deviceId} value={d.deviceId}>
+                            {d.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={dictMode}
+                      onChange={(e) => modeChange(e.target.checked)}
+                    />{" "}
+                    إملاء فقط في زر الكتابة
+                  </label>
+                </div>
+                {replyFile && <audio controls src={replyFile} />}
+                <form
+                  className="words"
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const form = e.currentTarget;
+                    try {
+                      lex(
+                        await api(
+                          "pronunciation",
+                          Object.fromEntries(new FormData(form)),
+                        ),
+                      );
+                      form.reset();
+                      notify("اتحفظ التصحيح");
+                    } catch (err) {
+                      audioProblem(err.message);
+                    }
+                  }}
+                >
+                  <input
+                    name="heard"
+                    placeholder="الاسم اللي سمعته غلط"
+                    required
+                  />
+                  <input
+                    name="correct"
+                    placeholder="الاسم الصح للقطعة"
+                    required
+                  />
+                  <button>علّم الملك</button>
+                </form>
+                <small>
+                  التصحيح للأسماء فقط. مش بيغيّر الأكواد والكميات.{" "}
+                  {latency && "آخر تسجيل اتحوّل في " + latency + " ثانية"}
+                </small>
+                {Object.entries(lexicon).map(([k, v]) => (
+                  <button
+                    key={k}
+                    onClick={async () =>
+                      lex(await api("pronunciation", { heard: k, correct: "" }))
+                    }
+                  >
+                    {k} ← {v} ×
+                  </button>
+                ))}
+              </div>
+            )}
+            {audioError && (
+              <div className="voiceProblem">
+                {audioError}
+                {replyFile && <audio controls src={replyFile} />}
+              </div>
+            )}
             <div className="voicebar">
               {navigator.mediaDevices?.getUserMedia && (
                 <button
                   className="green"
-                  disabled={busy || decoding}
+                  disabled={!hands && (busy || decoding || recording)}
                   onClick={() => {
                     if (hands) {
                       finishVoice();
@@ -1789,16 +2187,19 @@ function App() {
                 disabled={decoding || busy}
                 title="تسجيل صوتي محلي"
                 aria-label="تسجيل صوتي محلي"
-                onClick={voice}
+                onClick={() => {
+                  if (!recording) oneShot.current = !dictMode && !loop.current;
+                  voice();
+                }}
               >
                 <Mic />
                 {recording
                   ? "إيقاف"
                   : decoding
                     ? "تحويل…"
-                    : mobile
-                      ? "صوت"
-                      : ""}
+                    : dictMode
+                      ? "إملاء"
+                      : "اتكلم"}
               </button>
               <input
                 value={line}
@@ -1822,7 +2223,7 @@ function App() {
               <div className="flex event" key={e.id}>
                 <div>
                   <b>
-                    {e.kind} {e.invoice} {e.op} · {name(e.after)}
+                    {e.device} {e.kind} {e.invoice} {e.op} · {name(e.after)}
                   </b>
                   <small>
                     {e.time} · الرصيد {e.before?.qty ?? "؟"} ←{" "}
@@ -1842,6 +2243,44 @@ function App() {
           <div className="stack">
             <div className="panel stack">
               <h2>ربط الموبايل</h2>
+              {status?.requested && (
+                <div className="approval">
+                  <h3>طلب ربط من {status.requested.name}</h3>
+                  <p>
+                    طابق الرقم ده مع شاشة الموبايل قبل الموافقة. الصلاحية{" "}
+                    {
+                      {
+                        viewer: "بحث فقط",
+                        seller: "بحث وخصم",
+                        manager: "مدير المخزون",
+                      }[status.role]
+                    }
+                  </p>
+                  <b className="pairNumber">{status.requested.match}</b>
+                  <div className="flex">
+                    {[true, false].map((allow) => (
+                      <button
+                        key={String(allow)}
+                        className={allow ? "green" : ""}
+                        onClick={async () => {
+                          try {
+                            setStatus(
+                              await api("mobile", {
+                                decision: status.requested.id,
+                                allow,
+                              }),
+                            );
+                          } catch (e) {
+                            notify(e.message);
+                          }
+                        }}
+                      >
+                        {allow ? "موافقة" : "رفض"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="flex wrap">
                 <select
                   aria-label="صلاحية الموبايل"
@@ -1880,30 +2319,42 @@ function App() {
               )}
               {link && (
                 <div className="pairbox">
-                  <b>
-                    {status?.connected
-                      ? "✓ الموبايل اتربط"
-                      : "افتح كاميرا الموبايل ووجّهها للكود"}
-                  </b>
-                  {link && (
-                    <QRCodeSVG
-                      className="phonecode"
-                      value={link}
-                      size={384}
-                      marginSize={5}
-                      level="Q"
-                      title="كود ربط موبايل واحد"
-                    />
+                  {status?.code ? (
+                    <div className="qrPanel">
+                      <QRCodeSVG
+                        className="phonecode"
+                        value={link}
+                        size={310}
+                        marginSize={5}
+                        level="Q"
+                        title="كود ربط موبايل واحد"
+                      />
+                      <div>
+                        <h3>امسح الكود بالكاميرا</h3>
+                        <p>
+                          أو افتح العنوان ده في متصفح الموبايل واكتب الكود
+                          المؤقت.
+                        </p>
+                        <strong dir="ltr">{new URL(link).origin}</strong>
+                        <b className="pairNumber">{status.code}</b>
+                        <small>
+                          صالح لمدة {status.ticketSeconds} ثانية · وافق على
+                          الطلب من هنا
+                        </small>
+                      </div>
+                    </div>
+                  ) : (
+                    <b>
+                      {status?.requested
+                        ? "راجع طلب الجهاز فوق"
+                        : status?.connected
+                          ? "✓ الموبايل اتربط"
+                          : "الكود انتهى أو اتستخدم، اضغط كود لجهاز إضافي"}
+                    </b>
                   )}
-                  <span>
-                    {status?.seconds
-                      ? "باقي " + Math.ceil(status.seconds / 60) + " دقيقة · "
-                      : ""}
-                    {new URL(link).host}
-                  </span>
                   <small>
-                    لازم الجهازين يكونوا على نفس الشبكة. الكود خاص بموبايل واحد،
-                    ما تشاركوش مع حد.
+                    لو غيرت الصلاحية اعمل كود جديد. لو مسحت الكود ومظهرش طلب،
+                    جرّب الطريقة اليدوية.
                   </small>
                   {status?.fingerprint && (
                     <details>
