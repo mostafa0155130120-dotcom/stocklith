@@ -26,10 +26,7 @@ class Lex:
         return min(12,sum(math.log((n+1)/(self.freq[w]+.5))*row[w]*2.2/(row[w]+k) for w in words if row[w]))
 lex=Lex()
 
-def origin(x):
-    t=(str(x.get('origin') or '')+' '+str(x.get('brand') or '')).replace('ى','ي').lower()
-    found=[k for k,p in [('ياباني','يابان|japan'),('كوري','كوري|كوريا|korea'),('صيني','الصين|صيني|china'),('تايواني','ت[ا]?يوان|taiwan'),('تايلاندي','تايل[ا]?ند|thai')] if re.search(p,t)]
-    return found[0] if len(found)==1 else 'أخرى / مراجعة'
+from brain31 import origin
 
 def shortages(parts):
     groups=defaultdict(list)
@@ -71,7 +68,7 @@ def route(s,b):
         if len(items)!=1:return rec(msg,'حدد الصنف بالكود الأول.',items[:6])
         if items[0]['price']!=int(price[3]):return rec(msg,'السعر القديم مختلف، راجع السعر الحالي.',items)
         return s.assistant.proposal(msg,items[0],'سعر',1,int(price[2]))
-    if norm.startswith('لو ') and not ctx:return rec(msg,'حدد الصنف الأول عشان أحسب المتبقي من غير تعديل.')
+    if norm.startswith('لو ') and not norm.startswith('لو سمحت ') and not ctx:return rec(msg,'حدد الصنف الأول عشان أحسب المتبقي من غير تعديل.')
     code=re.sub(r'^(?:عندي|عندنا|وريني|بكام|موجود) +| +(?:بكام|موجود|عندي|عندنا)[؟?]?$', '',msg).strip(' ؟?')
     if re.fullmatch('[a-zA-Z0-9./_-]+',code) and any(c.isdigit() for c in code):
         items=[x for x in s.search(code)['items'] if x['code'].casefold()==code.casefold()]

@@ -34,7 +34,7 @@ class Assistant:
     def record(self,text,answer,items=(),op='بحث',ids=None,ai=False,**extra):
         s=self.s
         with s.lock:
-            row=dict(id=max(s.chats,default=0)+1,text=text,answer=answer,
+            row=dict(session=s.brain.owner.get(),id=max(s.chats,default=0)+1,text=text,answer=answer,
                      ids=ids if ids is not None else [x['id'] for x in items],ai=ai)
             s.put('chat',row)
             s.chats[row['id']]=row
@@ -69,6 +69,7 @@ class Assistant:
             line='تراجع عن '+event['op']+' بتاريخ '+event['time']
         else:raise ValueError(op)
         key=secrets.token_urlsafe(20)
+        data['_owner']=(s.brain.owner.get(),s.brain.thread.get())
         self.pending[key]=(time.monotonic(),data)
         return self.record(msg,line+'\n'+label(x)+'\nأأكد ولا ألغي؟',op=op,ids=[x['id']],ai=ai,token=key)
 

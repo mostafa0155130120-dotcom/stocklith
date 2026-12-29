@@ -64,6 +64,7 @@ def classify(x):
     hits=[(m.start(),i,g,w) for i,(g,w,r) in enumerate(rules) if (m:=r.search(title))]
     _,_,cat,sub=min(hits,default=(0,0,'غير مصنف','أخرى'))
     x.update(cat=cat,sub=sub)
+import brain31 as brain
 import catalogue, retrieval, mobile, assistant_local, inventory3 as v3
 import tempfile, wave
 import offline,asyncio
@@ -106,8 +107,11 @@ def index(x):
     vocabulary.update(norm(str(x.get("name",""))+" "+str(x.get("alias",""))).split())
     vectors[x['id']]=grams(norm(x['name']))
     keys[x['id']]=norm(' '.join(str(x.get(k,'')) for k in 'name code brand origin vehicle alias cat sub fits years model alternatives'.split()))
+    brain.catalog.add(x)
+    keys[x['id']]+=' '+' '.join(sorted(brain.catalog.docs[x['id']]))
     v3.lex.add(x['id'],keys[x['id']])
 def rebuild():
+    brain.catalog=brain.Catalogue()
     v3.lex.clear()
     vocabulary.clear()
     keys.clear()
@@ -152,6 +156,8 @@ def snapshot():return gzip.compress(pack({k:list(t.values()) for k,t in state.it
 def require(ok,msg):
     if not ok:raise HTTPException(400,msg)
 def search(q,filters={},limit=25,offset=0,scope=None):
+    return brain.search(sys.modules[__name__],q,filters,limit,offset,scope)
+def ranked(q,filters={},limit=25,offset=0,scope=None):
     query=norm(q).replace('كلاتش','دبرياج').replace('كلتش','دبرياج')
     shortages=v3.shortages(parts) if filters.get('mode')=='ناقص' else set()
     query=' '.join({'الزيت':'زيت','الهوا':'هواء','هوا':'هواء','المياه':'مياه','مصباح':'لمبه','مصابيح':'لمبه','انوار':'فانوس','بلفلاتر':'فلتر','دبرياجات':'دبرياج','طاسات':'طاسات','البنزين':'بنزين','الفرامل':'فرامل','الموتور':'موتور','الدبرياج':'دبرياج'}.get(w,w) for w in query.split())
@@ -174,7 +180,7 @@ def search(q,filters={},limit=25,offset=0,scope=None):
         if i not in parts:continue
         x=parts[i]
         if bool(x.get('archived'))!=(mode=='أرشيف'):continue
-        if filters.get('origin') and v3.origin(x)!=filters['origin']:continue
+        if filters.get('origin') and brain.catalog.origins[i]!=filters['origin']:continue
         if any(filters.get(k) and filters[k]!=x.get(k) for k in ('cat','sub','brand','vehicle')):continue
         if filters.get('max') and (not x.get('price') or x['price']>float(filters['max'])):continue
         qty=x['qty']
@@ -230,6 +236,7 @@ app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
 sessions=set()
 @app.middleware('http')
 async def auth(req,call):
+    brain.owner.set(hashlib.sha256(str(req.cookies.get('key') if req.scope['server'][1]==port else req.cookies.get('mobile')).encode()).hexdigest())
     local=req.scope['server'][1]==port
     if not local:
         if not license_info['active']:return JSONResponse({'detail':'محتاج تفعيل'},403)
@@ -269,17 +276,18 @@ def logout(req:Request):
 def info():
     with lock:
 
-        facets={k:sorted({x[k] for x in parts.values() if x.get(k)}) for k in ['cat','origin','vehicle','brand']}
+        facets={k:sorted({x[k] for x in parts.values() if x.get(k)}) for k in ['cat','origin','vehicle']}
         facets['cat']=sorted(set(facets['cat'])|groups.keys())
-        facets['origin']=sorted({v3.origin(x) for x in parts.values()})
+        facets['origin']=sorted(set(brain.catalog.origins.values()))
         facets['subs']={c:sorted({x['sub'] for x in parts.values() if x['cat']==c}) for c in facets['cat']}
         admin=access.get()=='manager'
-        return dict(**facets,role=access.get(),shop=offline.profile(home),ram=ram,licenseKind=license_info.get('kind',''),embeddings=len(parts),semanticReady=semantic is not None,locked=bool(config),history=list(logs.values())[-120:][::-1] if admin else [],chats=list(chats.values())[-25:] if admin else [],ai=model_ready(),counts={c:sum(x['cat']==c and not x.get('archived') for x in parts.values()) for c in facets['cat']})
+        return dict(**facets,role=access.get(),shop=offline.profile(home),ram=ram,licenseKind=license_info.get('kind',''),embeddings=len(parts),semanticReady=semantic is not None,locked=bool(config),history=list(logs.values())[-120:][::-1] if admin else [],chats=[x for x in chats.values() if x.get('session')==brain.owner.get()][-25:] if admin else [],ai=model_ready(),counts={c:sum(x['cat']==c and not x.get('archived') for x in parts.values()) for c in facets['cat']})
 @app.post('/api/search')
 def lookup(b:dict):
     with lock:
         result=search(b.get('q',''),b,b.get('limit',25),b.get('offset',0))
         if access.get()!='manager':
+            result['suggestions']=[public_part(x) for x in result.get('suggestions',[])]
             result['items']=[public_part(x) for x in result['items']]
         return result
 
@@ -499,7 +507,8 @@ assistant=assistant_local.Assistant(sys.modules[__name__])
 
 @app.post('/api/chat')
 def chat(b:dict):
-    return v3.route(sys.modules[__name__],b)
+    brain.thread.set(str(b.get('thread') or 'main')[:64])
+    return brain.route(sys.modules[__name__],b)
 
 @app.post('/api/mobile')
 def mobile_mode(b:dict):
