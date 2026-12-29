@@ -7,24 +7,37 @@ from cryptography.hazmat.primitives import hashes,serialization
 from cryptography.x509.oid import NameOID
 
 def certificate(home,host):
+    root=home/'mobile-root.cer'
     crt=home/'mobile.crt'
     key=home/'mobile.key'
     now=datetime.datetime.now(datetime.timezone.utc)
     address=ipaddress.ip_address(host)
     try:
         cert=x509.load_pem_x509_certificate(crt.read_bytes())
-        if not key.is_file() or address not in cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.IPAddress) or cert.not_valid_after_utc<now+datetime.timedelta(days=1):raise ValueError()
+        if not root.is_file() or not key.is_file() or address not in cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.IPAddress) or cert.not_valid_after_utc<now+datetime.timedelta(days=1):raise ValueError()
     except (OSError,ValueError):
         name=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,'Malek LAN')])
         private=ec.generate_private_key(ec.SECP256R1())
-        cert=(x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(private.public_key())
+        # A dedicated, single-use issuer. Never persist the issuer private key.
+        issuer=ec.generate_private_key(ec.SECP256R1())
+        ca=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,'Malek local '+secrets.token_hex(6))])
+        anchor=(x509.CertificateBuilder().subject_name(ca).issuer_name(ca).public_key(issuer.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now-datetime.timedelta(minutes=5))
+            .not_valid_after(now+datetime.timedelta(days=181))
+            .add_extension(x509.BasicConstraints(ca=True,path_length=0),True)
+            .add_extension(x509.KeyUsage(False,False,False,False,False,True,True,False,False),True)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(issuer.public_key()),False).sign(issuer,hashes.SHA256()))
+        root.write_bytes(anchor.public_bytes(serialization.Encoding.DER))
+        cert=(x509.CertificateBuilder().subject_name(name).issuer_name(ca).public_key(private.public_key())
             .serial_number(x509.random_serial_number()).not_valid_before(now-datetime.timedelta(minutes=2))
             .not_valid_after(now+datetime.timedelta(days=180))
             .add_extension(x509.SubjectAlternativeName([x509.IPAddress(address)]),False)
-            .add_extension(x509.BasicConstraints(ca=False,path_length=None),True).sign(private,hashes.SHA256()))
+            .add_extension(x509.BasicConstraints(ca=False,path_length=None),True).add_extension(x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.SERVER_AUTH]),False)
+            .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer.public_key()),False)
+            .sign(issuer,hashes.SHA256()))
         key.write_bytes(private.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
         crt.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    return dict(ssl_certfile=str(crt),ssl_keyfile=str(key)),cert.fingerprint(hashes.SHA256()).hex(':').upper()
+    return dict(ssl_certfile=str(crt),ssl_keyfile=str(key)),x509.load_der_x509_certificate(root.read_bytes()).fingerprint(hashes.SHA256()).hex(':').upper()
 
 def digest(value):return hashlib.sha256(value.encode()).hexdigest()
 class Pairing:
@@ -103,7 +116,7 @@ class Pairing:
                 tls=not test or b.get('tls')
                 opts,self.fingerprint=certificate(self.home,host) if tls else ({},'')
                 sock=socket.socket()
-                try:sock.bind((host,0 if test else 18645))
+                try:sock.bind((host,0 if test else 18655))
                 except OSError:
                     sock.close()
                     return JSONResponse({'detail':'منفذ الموبايل مش متاح. راجع الشبكة.'},400)
@@ -189,11 +202,10 @@ class Pairing:
         if path.startswith('/api/'):
             role=self.role_for(req)
             if not role:return JSONResponse({'detail':'افتح الربط من الكمبيوتر واكتب الكود هنا.','reason':'pair'},403)
-            common=('info','search','version','related','speak','voice','scan','visual')
-            extended=('change','chat','pages','pronunciation','archive','invoice','prepare','commit','revert','handoff')
+            common=('info','search','version','related','sync3')
+            extended=('change','chat','pages','field-photo','archive','invoice','prepare','commit','revert','handoff')
             if path.removeprefix('/api/') not in common and not (role=='manager' and (path.removeprefix('/api/') in extended or path.startswith('/api/document/'))) and not (role=='seller' and path=='/api/change'):
                 return JSONResponse({'detail':'الصلاحية دي عند المدير بس'},403)
             if role!='manager' and path=='/api/change' and (await req.json()).get('op')!='خصم':
                 return JSONResponse({'detail':'مسموح بخصم كمية فقط'},403)
         return await call(req)
-

@@ -117,6 +117,9 @@ def read(shop,photo):
         data=dict(supplier='',number='',total=0,lines=[],digest=hashlib.sha256(base64.b64decode(photo.split(',')[-1])).hexdigest())
     lines=data['lines']
     data['issues']=[]
+    from PIL import ImageStat
+    if min(image.size)<530 or ImageStat.Stat(image.convert('L')).stddev<22:
+        data['issues'].append('جودة الصورة ضعيفة. راجع الأصل أو صوّر تاني بإضاءة أحسن.')
     if not ocr:data['issues'].append('القراءة المستقلة مش واضحة، قارن كل سطر بالصورة.')
     elif len(ocr)!=len(lines):data['issues'].append('عدد السطور مختلف بين القراءتين. راجع السطور الناقصة والمكررة.')
     for i,proof in enumerate(ocr):
@@ -135,5 +138,8 @@ def read(shop,photo):
                 line['qty']==proof['cost'] and line['cost']==proof['qty'] and
                 abs(line['total']-proof['total'])<.01):
             line.update(qty=proof['qty'],cost=proof['cost'],warning=True)
+    for row in lines:
+        proof=row.get('proof')
+        row['confidence']='مراجعة' if row.get('warning') or not proof or not proof['located'] else 'اتفاق القراءتين'
+        if not proof:row['warning']=True
     return data
-

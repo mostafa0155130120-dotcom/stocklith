@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { BrowserMultiFormatReader } from "@zxing/browser";
+
 import {
   Camera,
   Plus,
@@ -7,25 +7,13 @@ import {
   ArrowLeftRight,
   Check,
   ShoppingCart,
-  ScanBarcode,
 } from "lucide-react";
 const money = (n) =>
   Number(n || 0).toLocaleString("en-US", { maximumFractionDigits: 2 }) + " ج";
 const label = (x) =>
   [x.name, x.brand, x.code, "#" + x.id].filter(Boolean).join(" · ");
 const empty = () => ({ qty: 1, name: "", cost: "", choices: [] });
-export async function barcode(file, done) {
-  if (!file) return;
-  const url = URL.createObjectURL(file);
-  try {
-    const result = await new BrowserMultiFormatReader().decodeFromImageUrl(url);
-    done(result.getText());
-  } catch {
-    alert("الكود مش واضح. صوّر الباركود لوحده في إضاءة كويسة.");
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
+
 function Line({ r, pos, set, remove, kind, api }) {
   const [q, Q] = useState("");
   const [matches, M] = useState([]);
@@ -54,7 +42,7 @@ function Line({ r, pos, set, remove, kind, api }) {
           ? "جرد"
           : r.op || "زيادة";
   return (
-    <div className="line stack">
+    <div className={invoice ? "line stack" : "line stack smallLine"}>
       <div className="flex wrap">
         <strong>
           {pos + 1}. {r.name || op} {r.code}{" "}
@@ -95,16 +83,6 @@ function Line({ r, pos, set, remove, kind, api }) {
               value={q}
               onChange={(e) => Q(e.target.value)}
             />
-            <label className="camera">
-              <ScanBarcode />
-              <input
-                hidden
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={(e) => barcode(e.target.files[0], Q)}
-              />
-            </label>
           </div>
           <div className="choices">
             {options.map((a) => (
@@ -118,7 +96,11 @@ function Line({ r, pos, set, remove, kind, api }) {
                 }
               >
                 {label(a)} • رصيد {a.qty ?? "؟"} • {money(a.price)}{" "}
-                {a.remembered?" • اخترته قبل كده لنفس المورد":a.similar ? "(مشابه)" : ""}
+                {a.remembered
+                  ? " • اخترته قبل كده لنفس المورد"
+                  : a.similar
+                    ? "(مشابه)"
+                    : ""}
               </button>
             ))}
           </div>
@@ -239,12 +221,52 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
     [progress, setProgress] = useState(""),
     [zoom, Z] = useState(false);
   const invoice = kind === "توريد";
+  useEffect(() => {
+    const key = "draft3:" + info.shop.name;
+    if (rows.length) {
+      try {
+        localStorage.setItem(key, JSON.stringify({ kind, rows, head }));
+      } catch {
+        E("المساحة مش كفاية لحفظ المسودة");
+      }
+    }
+  }, [rows, kind, head]);
+  useEffect(() => {
+    const key = "draft3:" + info.shop.name;
+    const d = localStorage.getItem(key);
+    if (d && !rows.length && confirm("تكمل المسودة المحفوظة؟")) {
+      const v = JSON.parse(d);
+      K(v.kind);
+      R(v.rows);
+      H(v.head);
+    }
+  }, []);
+  const [findBill, find] = useState(""),
+    [delta, deltaSet] = useState(0);
   const [percent, percentSet] = useState(0);
   const total = rows.reduce(
     (a, r) => a + Number(r.qty) * (invoice ? r.cost : r.item?.price || 0),
     0,
   );
+  useEffect(() => {
+    function add(ev) {
+      if (ev.key === "F2" && !preview && !busy && !archive) {
+        ev.preventDefault();
+        R((old) => [...old, empty()]);
+        setTimeout(
+          () =>
+            [...document.querySelectorAll(".line input[placeholder]")]
+              .at(-1)
+              ?.focus(),
+          80,
+        );
+      }
+    }
+    window.addEventListener("keydown", add);
+    return () => window.removeEventListener("keydown", add);
+  }, [preview, busy, archive]);
   function reset(k) {
+    localStorage.removeItem("draft3:" + info.shop.name);
     K(k);
     R([]);
     P("");
@@ -301,6 +323,8 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
         if (meta.number && d.number && meta.number !== d.number)
           problems.push("راجع رقم الفاتورة، فيه اختلاف بين الصفحات");
         meta.number ||= d.number;
+        meta.date ||= d.date;
+        meta.discount ||= d.discount;
         meta.supplier ||= d.supplier;
         meta.total = d.total || meta.total;
         problems.push(...(d.issues || []));
@@ -322,7 +346,8 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
         qty: r.qty === "" ? null : Number(r.qty),
         price: Number(r.price),
         cost: Number(r.cost),
-        reviewed: r.reviewed, supplierText:r.code||r.name,
+        reviewed: r.reviewed,
+        supplierText: r.code || r.name,
         op: r.op,
       }));
       V(
@@ -331,6 +356,8 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
           lines,
           supplier: head.supplier,
           number: head.number,
+          date: head.date,
+          discount: head.discount,
           digest: head.digest,
           pages,
           declared: head.total,
@@ -359,7 +386,7 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
         </div>
       )}
       <div className="flex wrap">
-        {["توريد", "بيع", "جرد", "أسعار"].map((k) => (
+        {["توريد", "بيع", "مرتجع", "جرد", "أسعار"].map((k) => (
           <button
             key={k}
             disabled={busy}
@@ -383,52 +410,61 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
       {archive && (
         <div className="panel stack">
           {!archive.length && "لسه مفيش فواتير"}
-          {archive.map((a) => (
-            <details key={a.id}>
-              <summary>
-                {a.supplier} • {a.number} • {a.time} •{" "}
-                {money(a.declared || a.total)} {a.reversed ? "· ملغاة" : ""}
-              </summary>
-              {a.lines.map((l) => (
-                <p key={l.id}>
-                  {l.name} {l.code} • {l.n} × {money(l.unit)}
-                </p>
-              ))}
-              <button
-                onClick={() =>
-                  run(async () => {
-                    const pics = await api("document/" + a.id);
-                    pics.forEach((src, i) => {
-                      const link = document.createElement("a");
-                      link.href = src;
-                      link.download = "page-" + (i + 1) + ".jpg";
-                      link.click();
-                    });
-                  })
-                }
-              >
-                تنزيل الصور
-              </button>
-              {!a.reversed && (
+          <input
+            placeholder="المورد أو رقم الفاتورة"
+            value={findBill}
+            onChange={(e) => find(e.target.value)}
+          />
+          {archive
+            .filter((a) =>
+              [a.supplier, a.number, a.time].join(" ").includes(findBill),
+            )
+            .map((a) => (
+              <details key={a.id}>
+                <summary>
+                  {a.supplier} • {a.number} • {a.time} •{" "}
+                  {money(a.declared || a.total)} {a.reversed ? "· ملغاة" : ""}
+                </summary>
+                {a.lines.map((l) => (
+                  <p key={l.id}>
+                    {l.name} {l.code} • {l.n} × {money(l.unit)}
+                  </p>
+                ))}
                 <button
-                  onClick={() => {
-                    if (
-                      confirm(
-                        "عكس الفاتورة بالكامل؟ بعدها تقدر تسجلها بالتصحيح",
-                      )
-                    )
-                      run(async () => {
-                        await api("revert", { group: a.group });
-                        await showArchive();
-                        await refresh();
+                  onClick={() =>
+                    run(async () => {
+                      const pics = await api("document/" + a.id);
+                      pics.forEach((src, i) => {
+                        const link = document.createElement("a");
+                        link.href = src;
+                        link.download = "page-" + (i + 1) + ".jpg";
+                        link.click();
                       });
-                  }}
+                    })
+                  }
                 >
-                  عكس الفاتورة
+                  تنزيل الصور
                 </button>
-              )}
-            </details>
-          ))}
+                {!a.reversed && (
+                  <button
+                    onClick={() => {
+                      if (
+                        confirm(
+                          "عكس الفاتورة بالكامل؟ بعدها تقدر تسجلها بالتصحيح",
+                        )
+                      )
+                        run(async () => {
+                          await api("revert", { group: a.group });
+                          await showArchive();
+                          await refresh();
+                        });
+                    }}
+                  >
+                    عكس الفاتورة
+                  </button>
+                )}
+              </details>
+            ))}
         </div>
       )}
       {invoice && !preview && (
@@ -472,6 +508,8 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
             {[
               ["supplier", "المورد"],
               ["number", "رقم الفاتورة"],
+              ["date", "تاريخ المورد"],
+              ["discount", "الخصم للمراجعة فقط"],
               ["total", "الإجمالي بالصورة"],
               ["adjustment", "ضريبة أو خصم بالسالب"],
             ].map(([k, t]) => (
@@ -518,7 +556,21 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
               </h2>
               {rows.map((r, i) => (
                 <p key={i}>
-                  {label(r.item)} • {preview.lines[i].op}{" "}
+                  {label(r.item)} • الرصيد {r.item.qty ?? "؟"} ←{" "}
+                  {preview.lines[i].op === "جرد"
+                    ? r.qty
+                    : preview.lines[i].op === "سعر" || r.item.qty == null
+                      ? (r.item.qty ?? "؟")
+                      : r.item.qty +
+                        (preview.lines[i].op === "خصم" ? -1 : 1) *
+                          Number(r.qty)}{" "}
+                  • البيع {r.item.price ?? "؟"}{" "}
+                  {invoice &&
+                    " • الشراء " +
+                      (r.item.cost ?? r.item.lastCost ?? "؟") +
+                      " ← " +
+                      r.cost}{" "}
+                  • {preview.lines[i].op}{" "}
                   {preview.lines[i].op === "سعر" ? money(r.price) : r.qty}{" "}
                   {invoice ? " × " + money(r.cost) : ""}
                 </p>
@@ -551,6 +603,30 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
                     type="number"
                     onChange={(e) => percentSet(+e.target.value)}
                   />
+                  <input
+                    type="number"
+                    placeholder="فرق بالجنيه"
+                    onChange={(e) => deltaSet(+e.target.value)}
+                  />
+                  <button
+                    onClick={() =>
+                      R(
+                        rows.map((r) =>
+                          r.item?.price
+                            ? {
+                                ...r,
+                                price: +(
+                                  r.item.price * (1 + percent / 100) +
+                                  delta
+                                ).toFixed(2),
+                              }
+                            : r,
+                        ),
+                      )
+                    }
+                  >
+                    تطبيق على المختار
+                  </button>
                   <select
                     defaultValue=""
                     onChange={(e) => {
@@ -588,7 +664,11 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
                   r={r}
                   kind={kind}
                   api={api}
-                  remove={() => R(rows.filter((_, j) => i !== j))}
+                  remove={() => {
+                    if (rows.length === 1)
+                      localStorage.removeItem("draft3:" + info.shop.name);
+                    R(rows.filter((_, j) => i !== j));
+                  }}
                   set={(patch) => {
                     if (patch.create) {
                       A(i);
@@ -602,25 +682,34 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
                   }}
                 />
               ))}
-              <button disabled={busy} onClick={() => R([...rows, empty()])}>
-                <Plus />
-                إضافة بند
-              </button>
-              {["توريد", "بيع"].includes(kind) && (
-                <h3>إجمالي البنود {money(total)}</h3>
-              )}
-              <button
-                disabled={
-                  busy ||
-                  !rows.length ||
-                  head.duplicate ||
-                  (invoice && rows.some((r) => !r.reviewed))
-                }
-                className="green"
-                onClick={prepare}
-              >
-                مراجعة {rows.length} بند
-              </button>
+              <div className="flex dock3">
+                <button disabled={busy} onClick={() => R([...rows, empty()])}>
+                  <Plus />
+                  إضافة بند · F2
+                </button>
+                {["توريد", "بيع"].includes(kind) && (
+                  <h3>
+                    إجمالي البنود{" "}
+                    {rows.some((r) =>
+                      invoice ? !Number(r.cost) : !r.item?.price,
+                    )
+                      ? "راجع الأسعار"
+                      : money(total)}
+                  </h3>
+                )}
+                <button
+                  disabled={
+                    busy ||
+                    !rows.length ||
+                    head.duplicate ||
+                    (invoice && rows.some((r) => !r.reviewed))
+                  }
+                  className="green"
+                  onClick={prepare}
+                >
+                  مراجعة {rows.length} بند
+                </button>
+              </div>
             </>
           )}
         </div>
@@ -636,7 +725,11 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
                 run(async () => {
                   const result = await api("change", {
                     op: "إضافة",
-                    item: { ...item, price: Number(item.price), qty: 0 },
+                    item: {
+                      ...item,
+                      price: item.price ? Number(item.price) : null,
+                      qty: 0,
+                    },
                   });
                   R(
                     rows.map((r, i) =>
@@ -655,7 +748,7 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
                   <input
                     name={k}
                     defaultValue={rows[newAt][k]}
-                    required={k === "name" || k === "cat"}
+                    required={k === "name"}
                   />
                 </label>
               ))}

@@ -1,7 +1,7 @@
 @echo off
 cd /d "%~dp0"
 title Malek - Local Inventory
-echo Open http://127.0.0.1:18641 in Chrome. Keep this window open.
+echo Open http://127.0.0.1:18651 in Chrome. Keep this window open.
 if exist "runtime\python\python.exe" (
  "runtime\python\python.exe" -X utf8 server.py
 ) else if exist "%USERPROFILE%\miniconda3\python.exe" (

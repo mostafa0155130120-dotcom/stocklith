@@ -7,7 +7,7 @@
 @media(max-width:1120px){.cats{grid-template-columns:repeat(3,1fr)}article{grid-template-columns:1fr 90px 75px 115px 30px;gap:6px}.adjust{gap:4px}.adjust button{padding:5px}}
 @media(max-width:920px){aside{position:static;width:100%;padding:12px}.logo{margin:0 5px 10px;font-size:20px}.status{display:none}nav{display:flex;overflow:auto}nav button{padding:9px;font-size:15px;white-space:nowrap}main{margin:0;padding:16px}.chat{height:calc(100dvh - 205px)}}
 @media(max-width:700px){body{font-size:16px}.cats{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.cats button{padding:10px;gap:6px}.tile{width:34px;height:38px}.tile svg{width:21px}.hero,.panel{padding:12px}.hero h2,h2{font-size:20px}h1{font-size:23px}.search{gap:2px;padding:5px}.search button{padding:9px}.search input{font-size:16px}.search>svg{display:none}.heading{flex-wrap:wrap}.heading button,button{padding:8px}article{grid-template-columns:1fr auto 108px 32px;gap:5px}.product{grid-column:1/-1}.pill{font-size:12px}.wrap input,select{max-width:145px}small{font-size:13px}.toast{width:90%}.grid{grid-template-columns:1fr}.adjust svg{width:17px}.adjust button{padding:6px}.chat form{gap:3px}}
-.answer{white-space:pre-line}.chat>.wrap button{font-size:14px;padding:6px 10px}.chat>.flex{flex-wrap:wrap}.chat .scroll{scroll-behavior:smooth}@media(max-width:700px){.chat>.flex small{display:none}.chat{min-height:480px}.chat>.wrap{flex-wrap:nowrap;overflow:auto}.chat>.wrap button{white-space:nowrap}} 
+.answer{white-space:pre-line}.chat>.wrap button{font-size:14px;padding:6px 10px}.chat>.flex{flex-wrap:wrap}.chat .scroll{scroll-behavior:smooth}@media(max-width:700px){.chat>.flex small{display:none}.chat{min-height:480px}.chat>.wrap{flex-wrap:nowrap;overflow:auto}.chat>.wrap button{white-space:nowrap}}
 .review{display:grid;grid-template-columns:42% 1fr;gap:18px;align-items:start}.sheet{display:block;position:sticky;top:12px;max-height:88vh;overflow:auto;padding:6px}.sheet img{width:100%}.line{background:white;border:1px solid #d7e4e8;border-radius:18px;padding:18px;min-width:0}.picked{background:#dcf6ed;color:#155c4b}.warn{background:#fff0cc;color:#70450a;padding:12px;border-radius:12px}.choices{max-height:190px;overflow:auto}.choices button{width:100%;text-align:right;justify-content:start;margin-bottom:4px}.tools{margin-top:14px}.tools>*{background:#285164;color:white;border:0}.tools>*:first-child{background:#ffcf74;color:#172d3d}.king{position:fixed;bottom:18px;left:22px;z-index:2;background:#103448;color:#ffcf74;box-shadow:0 4px 18px #10293936}summary{cursor:pointer;font-weight:bold;padding:14px}.largeMode,.largeMode input,.largeMode button{font-size:21px}.largeMode small{font-size:17px}.darkMode{background:#111f28;color:#edf6fa}.darkMode :is(.panel,.line,.cats button,section,.answer,.search,input,button,select,a,.adjust){background:#203844;color:#edf6fa;border-color:#425965}.darkMode small{color:#c3d7dd}.darkMode .green,.darkMode .on{background:#08786e}.darkMode .plain{color:#89e4cc}.chat>.flex{gap:6px}header{flex-wrap:wrap}.review .stack{min-width:0}.review label{max-width:100%}
 @media(max-width:1050px){.review{grid-template-columns:1fr}.sheet{position:static;max-height:38vh}}@media(max-width:700px){.tools>*{font-size:14px;padding:7px}.camera{padding:4px}.search{flex-wrap:wrap}.search input{min-width:95px}.chat>.flex{flex-wrap:wrap}.line{padding:10px}.heading{gap:5px}.line .wrap input{max-width:128px}}
 
@@ -74,4 +74,42 @@ nav button{transition:background .15s,transform .15s}nav .on{background:#ffd27b}
 .audioSetup{left:3%;top:124px}.chat form>button{font-size:14px;padding:6px}.chat form>button svg{width:17px}.voicebar label,.voicebar button{font-size:13px}
 .qrPanel{flex-direction:column;gap:12px;padding:12px}.qrPanel strong{font-size:16px}.chat .scroll{padding:8px}
 }
-</style><style>.pairbox .qrPanel svg.phonecode{width:min(360px,65vw)!important;height:min(360px,65vw)!important;aspect-ratio:1/1;flex:0 0 auto;max-width:none}.qrPanel{flex-wrap:wrap}</style></head><body><div id="app"></div><script src="/app.js"></script></body></html>
+</style><style>.pairbox .qrPanel svg.phonecode{width:min(360px,65vw)!important;height:min(360px,65vw)!important;aspect-ratio:1/1;flex:0 0 auto;max-width:none}.qrPanel{flex-wrap:wrap}</style><style>
+summary{cursor:pointer;font-weight:700;padding:8px}
+.choices3,.cards3{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.choices3 button{display:grid;text-align:right;gap:3px;margin:0;white-space:normal}
+.products.cards3{background:none;padding:0;box-shadow:none;border:0;align-items:stretch}
+.products.cards3 article{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 6px;padding:10px 12px;border:1px solid #78a39c44;border-radius:14px;background:var(--card,#fff);min-width:0}
+.products.cards3 article>*{grid-column:auto;grid-row:auto;min-width:0}
+.products.cards3 .product{grid-column:1/-1;display:block;width:100%;padding:0;text-align:right}
+.products .product span,.products .product small,.products .product strong{display:block;white-space:normal;overflow-wrap:anywhere;line-height:1.22;max-width:100%}
+.products.cards3 .product strong{font-size:16px}
+.products.cards3 .product small{font-size:13px;margin:3px 0;color:#57736d}
+.products.cards3 .adjust{justify-content:flex-start;gap:7px}
+.cards3 .adjust button,.cards3 article>.plain{padding:4px;min-height:29px;width:34px;height:30px}
+.cards3 article>.plain{justify-self:end}
+.dock3{position:sticky;bottom:5px;background:var(--card,white);padding:8px;z-index:3;box-shadow:0 -5px 16px #214a4812;flex-wrap:wrap;border-radius:12px}
+.darkMode .cards3 article,.darkMode .dock3{background:#173331}
+.darkMode .products.cards3 .product small{color:#bdceca}
+.view2 .chat .scroll{overflow-anchor:none;min-height:0;overflow-y:auto}
+.view2 .chat .answer{max-width:100%;white-space:pre-line}
+@media(min-width:1040px){
+.products.cards3{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.view1 header,.view3 header{margin-bottom:10px}
+.view1 .panel.stack,.view3 .panel.stack{gap:6px;padding:10px}
+.view1 .heading,.view3 .heading{margin:9px 0}
+.view1 select,.view3 select,.view1 input[type=number],.view3 input[type=number]{max-width:128px;padding:7px;min-height:34px}
+.smallLine.stack{display:grid;grid-template-columns:95px minmax(180px,1fr) minmax(245px,1fr);align-items:center;padding:7px;gap:9px}
+.smallLine .flex{gap:4px}
+.smallLine input[type=number]{width:96px}
+.smallLine .picked{white-space:normal;text-align:right;padding:6px}
+}
+@media(max-width:680px){
+.cards3{grid-template-columns:1fr 1fr}.products.cards3 article{padding:8px;gap:5px}.cards3 article .pill{font-size:11px;padding:3px}.cards3 .adjust b{display:none}.choices3{grid-template-columns:1fr}.dock3{bottom:75px}
+}
+@media(max-width:360px){.cards3{grid-template-columns:1fr}}
+</style><style>aside nav button.on{background:#117770!important;color:#fff!important}.king{display:none!important}.line.smallLine .choices:not(:empty){grid-column:1/-1}.line.smallLine .choices:empty{display:none}.view6 .line.smallLine{min-width:0}.view6 .line.smallLine>*{min-width:0}.view6 .line input{min-width:0}.view6 .line .choices button{white-space:normal}
+.welcome3{padding:20px;border-radius:16px;background:#14374b;color:white;margin:0 0 14px}.welcome3 p{margin:6px 0 12px}.welcome3 button{margin-left:6px}
+.largeMode .cards3 .product strong{font-size:19px}.largeMode .cards3 .product small{font-size:16px}
+@media(max-width:700px){.view1 .panel.stack select,.view3 .panel.stack select{max-width:46%;min-width:0;flex:auto;padding:6px}.cards3 article{font-size:14px}.view2 .chat .scroll{min-height:150px}.view6 .smallLine input{max-width:100%}}
+</style></head><body><div id="app"></div><script src="/app.js"></script></body></html>

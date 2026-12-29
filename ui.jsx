@@ -1,12 +1,6 @@
-import { Order, barcode } from "./Order";
-import {
-  Receipt,
-  ScanBarcode,
-  ShoppingCart,
-  SunMoon,
-  Type,
-  Volume2,
-} from "lucide-react";
+import { Order } from "./Order";
+import { Importer, Health, Audit, ChatCards } from "./Panels";
+import { Receipt, ShoppingCart, SunMoon, Type } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
@@ -24,7 +18,6 @@ import {
   Plus,
   Minus,
   Camera,
-  Mic,
   Send,
   ArrowRight,
   Disc,
@@ -48,7 +41,7 @@ import {
   Trash2,
   Copy,
 } from "lucide-react";
-const mobile = location.port !== "18641" && location.port !== "18643";
+const mobile = location.port !== "18651" && location.port !== "18643";
 const tabs = [
   "الرئيسية",
   "قطع الغيار",
@@ -114,13 +107,10 @@ function photo(file, cb) {
   pic.src = URL.createObjectURL(file);
 }
 function App() {
+  const [welcome, welcomeSet] = useState(!localStorage.malekIntro3);
   const [order, O] = useState({ kind: "توريد", rows: [] }),
     [related, Y] = useState([]),
-    [speak, VV] = useState(localStorage.malekSpeak !== "0");
-  const [rate, setRate] = useState(Number(localStorage.rate || 1)),
-    [talking, talk] = useState(false),
-    [hands, handsMode] = useState(false),
-    [wake, wakeMode] = useState(false);
+    [table, tableMode] = useState(false);
   const [entitlement, license] = useState(null),
     [live, connected] = useState(false),
     [inbox, setInbox] = useState(""),
@@ -130,90 +120,9 @@ function App() {
     [matching, matchCode] = useState(""),
     [pairError, pairProblem] = useState(""),
     [joining, joinBusy] = useState(false);
-  const [audioError, audioProblem] = useState(""),
-    [output, setOutput] = useState(localStorage.malekOutput || ""),
-    [outputs, listOutputs] = useState([]),
-    [replyFile, replyUrl] = useState(""),
-    [latency, timing] = useState(null),
-    [lastTurn, heard] = useState(""),
-    [dictMode, modeChange] = useState(false),
-    [waveform, waveformSet] = useState(Array(38).fill(0)),
-    [lexicon, lex] = useState({}),
-    [help, showHelp] = useState(false);
-  const oneShot = useRef(false),
+  const lastPhoto = useRef(0),
     pairSerial = useRef(0),
-    voiceSerial = useRef(0),
-    voiceText = useRef(""),
     lockSend = useRef(false);
-  useEffect(
-    () => () => {
-      if (replyFile) URL.revokeObjectURL(replyFile);
-    },
-    [replyFile],
-  );
-  useEffect(() => {
-    if (!talking) return;
-    const t = setInterval(() => {
-      const a = source.current?.meter;
-      if (!a) return;
-      const v = new Uint8Array(a.frequencyBinCount);
-      a.getByteFrequencyData(v);
-      waveformSet(Array.from({ length: 38 }, (_, i) => v[i * 2] / 245));
-    }, 80);
-    return () => clearInterval(t);
-  }, [talking]);
-  const loop = useRef(false),
-    source = useRef(null),
-    sound = useRef(null),
-    runId = useRef(0),
-    startListening = useRef(),
-    askRef = useRef(),
-    lastPhoto = useRef(0);
-  startListening.current = voice;
-  askRef.current = ask;
-  function resumeLoop() {
-    setTimeout(() => {
-      if (
-        loop.current &&
-        currentTab.current === 2 &&
-        !source.current &&
-        recorder.current?.state !== "recording"
-      )
-        startListening.current();
-    }, 480);
-  }
-  function unlockAudio() {
-    try {
-      if (!sound.current || sound.current.state === "closed")
-        sound.current = new (
-          window.AudioContext || window.webkitAudioContext
-        )();
-      sound.current.resume();
-    } catch {}
-  }
-  function mute() {
-    ++runId.current;
-    window.speechSynthesis?.cancel();
-    if (source.current) {
-      source.current.onended = null;
-      source.current.stop();
-      source.current = null;
-    }
-    talk(false);
-  }
-  function finishVoice() {
-    ++voiceSerial.current;
-    oneShot.current = false;
-    loop.current = false;
-    handsMode(false);
-    mute();
-    if (recorder.current?.state === "recording") {
-      recorder.current.ondataavailable = null;
-      recorder.current.discard = true;
-      recorder.current.stop();
-    }
-  }
-
   const [savedOrder, arrange] = useState(
     JSON.parse(localStorage.categories || "[]"),
   );
@@ -226,19 +135,9 @@ function App() {
     localStorage[key] = document.body.classList.toggle(key) ? "on" : "off";
   }
   const [link, setLink] = useState(""),
-    [recording, setRecording] = useState(false),
-    [decoding, setDecoding] = useState(false);
-  const [level, setLevel] = useState(0),
-    [mics, setMics] = useState([]),
-    [mic, setMic] = useState(localStorage.malekMic || ""),
-    [previewAudio, audioUrl] = useState(""),
-    [dictation, dictate] = useState(null),
     [status, setStatus] = useState(null),
     [pairing, pairBusy] = useState(false);
-  const recTimer = useRef(),
-    meter = useRef(),
-    currentTab = useRef(),
-    draft = useRef("");
+
   useEffect(() => {
     if (mobile) return;
     let active = true;
@@ -257,14 +156,7 @@ function App() {
       clearInterval(timer);
     };
   }, [link]);
-  useEffect(
-    () => () => {
-      if (previewAudio) URL.revokeObjectURL(previewAudio);
-    },
-    [previewAudio],
-  );
-  const recorder = useRef(),
-    approval = useRef(null);
+  const approval = useRef(null);
   const [undoEvent, UE] = useState(null);
   const [tab, T] = useState(0),
     [info, I] = useState(null),
@@ -337,7 +229,6 @@ function App() {
       };
       socket.onclose = (event) => {
         if (!ended && mobile && event.code === 1008) {
-          finishVoice();
           connected(false);
           context.current = [];
           approval.current = null;
@@ -416,8 +307,19 @@ function App() {
     return () => clearTimeout(t);
   }, [filters, info, tab]);
   useEffect(() => {
-    bottom.current?.scrollIntoView({ block: "end" });
-  }, [messages, tab, busy]);
+    if (tab === 2) {
+      const box = document.querySelector(".chat .scroll");
+      if (!box) return;
+      if (busy) box.scrollTop = box.scrollHeight;
+      else if (
+        messages.at(-1)?.answer &&
+        box.lastElementChild?.previousElementSibling
+      )
+        box.lastElementChild.previousElementSibling.scrollIntoView({
+          block: "nearest",
+        });
+    }
+  }, [busy, tab]);
   function go(t, f = {}) {
     T(t);
     F(t === 3 ? { mode: "ناقص" } : f);
@@ -476,22 +378,10 @@ function App() {
     if (e && confirm("ترجع حركة " + e.op + " على " + name(e.after) + "؟"))
       save(e.after, "تراجع", { event: e.id });
   }
-  useEffect(() => {
-    currentTab.current = tab;
-    if (tab !== 2) finishVoice();
-    if (tab !== 2 && recorder.current?.state === "recording")
-      recorder.current.stop();
-  }, [tab]);
-  useEffect(() => {
-    draft.current = line;
-  }, [line]);
-  async function ask(text, byVoice = false) {
+  async function ask(text) {
     if (lockSend.current) return;
-    if (!byVoice && speak) unlockAudio();
-    if (busy || decoding || recording || !text.trim()) return;
+    if (busy || !text.trim()) return;
     lockSend.current = true;
-    dictate(null);
-    audioUrl("");
     L("");
     B(true);
     M((prev) => [...prev, { text }]);
@@ -504,11 +394,7 @@ function App() {
       approval.current = m.token || null;
       if (m.changed) await refresh();
       if (m.batch) quick("أوامر", m.batch);
-      if (currentTab.current === 2 && (speak || loop.current || byVoice))
-        read(
-          m.answer +
-            (m.token && loop.current ? " قول أكّد العملية، أو إلغاء." : ""),
-        );
+
       context.current = m.ids;
       M((prev) => [...prev.slice(0, -1), m]);
       if (m.op === "إضافة") D({ edit: m.draft });
@@ -519,87 +405,7 @@ function App() {
       B(false);
     }
   }
-  async function read(text) {
-    mute();
-    unlockAudio();
-    audioProblem("");
-    replyUrl("");
-    voiceText.current = text;
-    const id = runId.current;
-    talk(true);
-    try {
-      const r = await fetch("/api/speak", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
-      });
-      if (!r.ok) throw Error((await r.json()).detail);
-      const ac = sound.current;
-      const raw = await r.arrayBuffer();
-      if (id !== runId.current) return;
-      replyUrl(URL.createObjectURL(new Blob([raw], { type: "audio/wav" })));
-      if (output && ac?.setSinkId)
-        try {
-          await ac.setSinkId(output);
-        } catch {
-          setOutput("");
-          localStorage.removeItem("malekOutput");
-        }
-      const buffer = await ac.decodeAudioData(raw);
-      if (ac.state !== "running")
-        await Promise.race([
-          ac.resume(),
-          new Promise((done) => setTimeout(done, 800)),
-        ]);
-      if (id !== runId.current) return;
-      if (ac.state !== "running") throw Error("اضغط اسمع الرد لتفعيل السماعة");
-      const node = ac.createBufferSource();
-      node.buffer = buffer;
-      node.playbackRate.value = rate;
-      const monitor = ac.createAnalyser();
-      monitor.fftSize = 512;
-      node.meter = monitor;
-      node.connect(monitor);
-      monitor.connect(ac.destination);
-      node.onended = () => {
-        if (id === runId.current) {
-          source.current = null;
-          talk(false);
-          resumeLoop();
-        }
-      };
-      source.current = node;
-      node.start();
-    } catch (err) {
-      if (id === runId.current) {
-        const local = window.speechSynthesis
-          ?.getVoices()
-          .find((v) => v.localService && v.lang.startsWith("ar"));
-        if (local) {
-          const u = new SpeechSynthesisUtterance(text);
-          u.voice = local;
-          u.lang = local.lang;
-          u.rate = rate;
-          u.onend = () => {
-            if (id === runId.current) {
-              talk(false);
-              resumeLoop();
-            }
-          };
-          u.onerror = () => {
-            if (id === runId.current) {
-              finishVoice();
-              audioProblem("الصوت مش متاح. جرّب اختبار السماعة.");
-            }
-          };
-          speechSynthesis.speak(u);
-          return;
-        }
-        finishVoice();
-        audioProblem(err.message || "افتح الرد الصوتي من المشغّل");
-      }
-    }
-  }
+
   function choose(x, m) {
     if (m.op === "اسم") {
       open(x);
@@ -609,229 +415,7 @@ function App() {
       D({ change: x, op: m.op, n: m.n, price: m.price });
     else open(x);
   }
-  const voiceFile = useRef();
-  async function decodeSpeech(blob) {
-    const epoch = voiceSerial.current;
-    if (!blob || decoding || busy) return;
-    if (blob.size > 10000000) return notify("اختار تسجيل أصغر من ١٠ ميجا");
-    dictate(null);
-    audioUrl(URL.createObjectURL(blob));
-    setDecoding(true);
-    const decoder = new AudioContext();
-    try {
-      const audio = await decoder.decodeAudioData(await blob.arrayBuffer());
-      if (audio.duration > 30) throw Error("اختار تسجيل مدته أقل من ٣٠ ثانية");
-      const ctx = new OfflineAudioContext(
-        1,
-        Math.ceil(audio.duration * 16000),
-        16000,
-      );
-      const source = ctx.createBufferSource();
-      source.buffer = audio;
-      source.connect(ctx.destination);
-      source.start();
-      const samples = (await ctx.startRendering()).getChannelData(0);
-      const buffer = new ArrayBuffer(44 + samples.length * 2);
-      const out = new DataView(buffer);
-      function write(at, word) {
-        [...word].forEach((c, i) => out.setUint8(at + i, c.charCodeAt(0)));
-      }
-      write(0, "RIFF");
-      write(8, "WAVEfmt ");
-      write(36, "data");
-      for (const [at, v] of [
-        [4, buffer.byteLength - 8],
-        [16, 16],
-        [24, 16000],
-        [28, 32000],
-        [40, buffer.byteLength - 44],
-      ])
-        out.setUint32(at, v, true);
-      for (const [at, v] of [
-        [20, 1],
-        [22, 1],
-        [32, 2],
-        [34, 16],
-      ])
-        out.setUint16(at, v, true);
-      samples.forEach((v, i) =>
-        out.setInt16(44 + 2 * i, Math.max(-1, Math.min(1, v)) * 32767, true),
-      );
-      const result = await api(
-        "voice",
-        new File([buffer], "audio.wav", { type: "audio/wav" }),
-      );
-      if (currentTab.current !== 2 || epoch !== voiceSerial.current) return;
-      timing(result.seconds);
-      heard(result.text);
-      if (loop.current || oneShot.current) {
-        const once = oneShot.current;
-        oneShot.current = false;
-        const spoken = result.text.replace(/[،.؟!]/g, "").trim();
-        const key = spoken
-          .replace(/[إأآ]/g, "ا")
-          .replace(/ّ/g, "")
-          .replace(/ة/g, "ه");
-        if (
-          !once &&
-          wake &&
-          !approval.current &&
-          !/^يا ?(?:ال)?ملك/.test(key)
-        ) {
-          notify("ابدأ كلامك ب يا ملك");
-          resumeLoop();
-          return;
-        }
-        if (
-          approval.current &&
-          /^(ايوه|ايوا|اكد|تمام|ماشي|موافق|اه|نفذ|اوك)$/.test(key)
-        ) {
-          read("عشان أغير الرصيد، قول أكّد العملية أو إلغاء");
-          return;
-        }
-        if (
-          approval.current &&
-          !/^(اكد العمليه|الغاء|الغي|لا|بلاش|قصدي .+|لا .+)$/.test(key)
-        ) {
-          read("قول أكّد العملية، أو إلغاء");
-          return;
-        }
-        setTimeout(() => {
-          if ((once || loop.current) && epoch === voiceSerial.current)
-            askRef.current(key === "اكد العمليه" ? "أكد" : spoken, true);
-        }, 160);
-        return;
-      }
-      dictate(result);
-      if (!draft.current.trim()) L(result.text);
-      notify("راجع الكلام قبل الإرسال");
-    } catch (err) {
-      if (epoch === voiceSerial.current) {
-        finishVoice();
-        audioProblem(err.message || "مسمعتش كويس، جرّب تاني");
-      }
-    } finally {
-      decoder.close();
-      setDecoding(false);
-    }
-  }
-  async function voice() {
-    if (recording) {
-      recorder.current.stop();
-      return;
-    }
-    audioProblem("");
-    unlockAudio();
-    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
-      return voiceFile.current.click();
-    try {
-      mute();
-      let stream;
-      const options = {
-        channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      };
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: mic ? { ...options, deviceId: { exact: mic } } : options,
-        });
-      } catch (e) {
-        if (
-          !mic ||
-          (e.name !== "OverconstrainedError" && e.name !== "NotFoundError")
-        )
-          throw e;
-        setMic("");
-        localStorage.removeItem("malekMic");
-        stream = await navigator.mediaDevices.getUserMedia({ audio: options });
-      }
-      if (currentTab.current !== 2 || recorder.current?.state === "recording") {
-        stream.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      try {
-        audioUrl("");
-        dictate(null);
-        const ac = new AudioContext(),
-          analyser = ac.createAnalyser();
-        ac.createMediaStreamSource(stream).connect(analyser);
-        let noise = 0.006,
-          voiced = 0,
-          last = 0;
-        const frame = new Float32Array(analyser.fftSize);
-        meter.current = setInterval(() => {
-          analyser.getFloatTimeDomainData(frame);
-          const levelRms = Math.sqrt(
-            frame.reduce((a, v) => a + v * v, 0) / frame.length,
-          );
-          waveformSet((a) => [...a.slice(1), Math.min(1, levelRms * 13)]);
-          if (loop.current || oneShot.current) {
-            const rms = Math.sqrt(
-              frame.reduce((sum, v) => sum + v * v, 0) / frame.length,
-            );
-            if (!voiced || rms < noise)
-              noise = 0.89 * noise + 0.11 * Math.min(0.03, rms);
-            if (rms > Math.max(0.006, Math.min(0.042, noise * 1.9))) {
-              voiced++;
-              last = performance.now();
-            }
-            if (
-              voiced >= 3 &&
-              performance.now() - last > 1050 &&
-              rec.state === "recording"
-            )
-              rec.stop();
-          }
-          setLevel(
-            Math.min(
-              100,
-              Math.round(
-                Math.sqrt(frame.reduce((n, x) => n + x * x, 0) / frame.length) *
-                  650,
-              ),
-            ),
-          );
-        }, 85);
-        const rec = new MediaRecorder(stream);
-        const chunks = [];
-        rec.ondataavailable = (e) => chunks.push(e.data);
-        rec.onstop = async () => {
-          stream.getTracks().forEach((t) => t.stop());
-          clearInterval(meter.current);
-          clearTimeout(recTimer.current);
-          ac.close();
-          setLevel(0);
-          setRecording(false);
-          if (currentTab.current !== 2) return;
-          if (rec.discard) return;
-          const blob = new Blob(chunks, { type: rec.mimeType });
-          await decodeSpeech(blob);
-        };
-        recorder.current = rec;
-        rec.start();
-        setRecording(true);
-        navigator.mediaDevices
-          .enumerateDevices()
-          .then((ds) => {
-            setMics(ds.filter((d) => d.kind === "audioinput"));
-            listOutputs(ds.filter((d) => d.kind === "audiooutput"));
-          })
-          .catch(() => {});
-        recTimer.current = setTimeout(() => {
-          if (rec.state === "recording") rec.stop();
-        }, 25000);
-      } catch (e) {
-        clearInterval(meter.current);
-        stream.getTracks().forEach((t) => t.stop());
-        throw e;
-      }
-    } catch {
-      finishVoice();
-      notify("فعّل إذن الميكروفون من المتصفح");
-    }
-  }
+
   async function joinPair(credentials) {
     const current = ++pairSerial.current;
     joinBusy(true);
@@ -884,15 +468,10 @@ function App() {
     )
       return;
     try {
-      notify("جاري قراءة الملف…");
-      let r = await api("upload/" + mode, file);
+      notify("براجع الملف…");
+      const r = await api("upload/" + mode, file);
       N("");
-      if (mode === "restore") {
-        localStorage.removeItem("recent");
-        U([]);
-        await refresh(true);
-        notify("تم الاسترجاع");
-      } else D({ preview: r });
+      D({ preview: r });
     } catch (e) {
       notify(e.message);
     }
@@ -921,7 +500,7 @@ function App() {
           name="new"
           type="password"
           placeholder="كلمة مرور جديدة"
-          minLength={6}
+          minLength={10}
           required
         />
       )}
@@ -957,7 +536,18 @@ function App() {
         </div>
       </div>
     );
-  if (locked) return <div className="center">{password}</div>;
+  if (locked)
+    return (
+      <div className="center">
+        <section>
+          <Crown />
+          <h1>أهلاً بيك في المحل</h1>
+          <p>اكتب كلمة المرور لفتح المخزون</p>
+          {password}
+          <p>{notice}</p>
+        </section>
+      </div>
+    );
   if (!info && mobile)
     return (
       <main className="connectPage">
@@ -1035,17 +625,15 @@ function App() {
     return (
       <article key={x.id}>
         <button className="product" onClick={() => open(x)}>
-          {x.photo ? (
-            <img src={x.photo} />
-          ) : (
-            <span className="tile">
-              <Icon />
-            </span>
-          )}
           <span>
             <strong>{x.name || "اسم ناقص"}</strong>
             <small>
-              {x.brand} {x.code || "#" + x.id}{" "}
+              {[x.brand, x.origin].filter(Boolean).join(" · ") ||
+                "النوع غير محدد"}
+              <br />
+              {[x.vehicle, x.model, x.years].filter(Boolean).join(" ") || "—"}
+              <br />
+              <bdi>{x.code || "#" + x.id}</bdi>
               {x.semantic
                 ? " • قريب في المعنى"
                 : x.similar
@@ -1063,7 +651,7 @@ function App() {
           <button
             aria-label="زيادة واحدة"
             disabled={info.role !== "manager" || saving || x.qty == null}
-            onClick={() => save(x, "زيادة", { n: 1 })}
+            onClick={() => D({ change: x, op: "زيادة", n: 1 })}
           >
             <Plus />
           </button>
@@ -1071,7 +659,7 @@ function App() {
           <button
             aria-label="خصم واحدة"
             disabled={info.role === "viewer" || saving || !x.qty}
-            onClick={() => save(x, "خصم", { n: 1 })}
+            onClick={() => D({ change: x, op: "خصم", n: 1 })}
           >
             <Minus />
           </button>
@@ -1106,37 +694,7 @@ function App() {
           <X />
         </button>
       )}
-      <label className="camera" title="باركود">
-        <ScanBarcode />
-        <input
-          hidden
-          type="file"
-          accept="image/*"
-          capture="environment"
-          onChange={(e) => barcode(e.target.files[0], (q) => go(1, { q }))}
-        />
-      </label>
-      <label className="camera" title="اقرأ الكود من صورة">
-        <Camera />
-        <input
-          hidden
-          type="file"
-          accept="image/*"
-          capture="environment"
-          onChange={(e) =>
-            photo(e.target.files[0], async (p) => {
-              notify("بقرأ الكود من الصورة…");
-              try {
-                let r = await api("scan", { photo: p });
-                if (r.code) go(1, { q: r.code });
-                notify(r.code || "صوّر الكود بشكل أوضح");
-              } catch (err) {
-                notify(err.message);
-              }
-            })
-          }
-        />
-      </label>
+
       <button className="green" onClick={() => go(1, filters)}>
         بحث
       </button>
@@ -1154,72 +712,92 @@ function App() {
     qty: "الرصيد",
     minimum: "حد التنبيه",
     place: "الرف",
-    barcode: "باركود",
+    cost: "سعر الشراء",
+    model: "الموديل",
+    years: "السنوات",
+    family: "مجموعة بدائل مؤكدة",
     fits: "عربيات متوافقة مؤكدة",
     alternatives: "أكواد بديلة بفواصل",
     alias: "أسماء تانية للبحث",
     note: "ملاحظات",
   };
   function editor(x) {
+    const basic = ["name", "qty", "price", "cost", "origin"];
+    function field(k) {
+      const number = ["price", "qty", "minimum", "cost"].includes(k);
+      return (
+        <label key={k}>
+          {fields[k]}
+          <input
+            name={k}
+            type={number ? "number" : "text"}
+            step={["price", "cost"].includes(k) ? ".01" : "1"}
+            min={number ? 0 : undefined}
+            list={
+              k === "origin"
+                ? "origins"
+                : k === "cat"
+                  ? "departments"
+                  : undefined
+            }
+            required={k === "name"}
+            defaultValue={x[k] ?? ""}
+          />
+        </label>
+      );
+    }
     return (
       <form
-        className="grid"
+        className="stack"
         onSubmit={(e) => {
           e.preventDefault();
-          let item = Object.fromEntries(new FormData(e.target));
-          for (let k of ["price", "qty"])
+          const item = Object.fromEntries(new FormData(e.target));
+          for (const k of ["price", "qty", "cost"])
             item[k] = item[k] === "" ? null : +item[k];
-          item.photo = x.photo || "";
+          item.specific = !!item.specific;
+          if (x.id && !confirm("حفظ تعديلات " + item.name + "؟")) return;
           save(x, x.id ? "تعديل" : "إضافة", { item });
         }}
       >
-        {Object.entries(fields).map(([k, title]) => (
-          <label key={k} className={k === "name" ? "wide" : ""}>
-            {title}
+        <div className="grid">{basic.map(field)}</div>
+        <datalist id="origins">
+          {["ياباني", "كوري", "صيني", "تايواني", "تايلاندي"].map((x) => (
+            <option key={x}>{x}</option>
+          ))}
+        </datalist>
+        <datalist id="departments">
+          {info.cat.map((x) => (
+            <option key={x}>{x}</option>
+          ))}
+        </datalist>
+        <details>
+          <summary>تفاصيل إضافية</summary>
+          <div className="grid">
+            {Object.keys(fields)
+              .filter((k) => !basic.includes(k))
+              .map(field)}
+          </div>
+          <small>
+            اكتب نفس اسم المجموعة بس للبدائل اللي اتأكدت إنها تنفع مكان بعض.
+          </small>
+          <label>
             <input
-              type={["price", "qty", "minimum"].includes(k) ? "number" : "text"}
-              min="0"
-              step={k === "price" ? ".01" : 1}
-              required={["name", "cat"].includes(k)}
-              defaultValue={x[k] ?? (k === "minimum" ? 2 : "")}
-              name={k}
-              list={"list" + k}
-            />
-            <datalist id={"list" + k}>
-              {(k === "sub"
-                ? [...new Set(Object.values(info.subs).flat())]
-                : info[k]?.slice?.(0, 500) || []
-              ).map((s) => (
-                <option key={s} value={s} />
-              ))}
-            </datalist>
+              type="checkbox"
+              name="specific"
+              defaultChecked={x.specific}
+            />{" "}
+            لازم النوع ده يكون متوفر
           </label>
-        ))}
-        <label className="wide">
-          {x.photo ? "تغيير الصورة" : "صورة القطعة"}
-          <input
-            type="file"
-            accept="image/*"
-            onChange={(e) =>
-              photo(e.target.files[0], (p) => D({ edit: { ...x, photo: p } }))
-            }
-          />
-        </label>
-        <button disabled={saving} className="green wide">
-          حفظ
+        </details>
+        <button className="green" disabled={saving}>
+          حفظ الصنف
         </button>
       </form>
     );
   }
   function modal() {
     const { detail: x, edit, change, preview, op } = dialog;
-    if (dialog.images)
-      return (
-        <div className="stack">
-          <h2>أقرب صور للتأكد</h2>
-          {dialog.images.map(card)}
-        </div>
-      );
+
     if (edit)
       return (
         <>
@@ -1229,31 +807,15 @@ function App() {
       );
     if (preview)
       return (
-        <>
-          <h2>مراجعة الاستيراد</h2>
-          <p>
-            {preview.count} سجل جديد • تجاهلنا {preview.skipped} تكرار محتمل
-          </p>
-          {preview.examples.map((v, i) => (
-            <p key={i}>{name(v)}</p>
-          ))}
-          <button
-            className="green"
-            disabled={!preview.count}
-            onClick={async () => {
-              try {
-                await api("import", { token: preview.token });
-                go(1);
-                refresh();
-                notify("تم الاستيراد");
-              } catch (e) {
-                alert(e.message);
-              }
-            }}
-          >
-            إضافة الجديد فقط
-          </button>
-        </>
+        <Importer
+          data={preview}
+          api={api}
+          done={() => {
+            go(1);
+            refresh(true);
+            notify("تم الحفظ");
+          }}
+        />
       );
     if (change)
       return (
@@ -1302,7 +864,7 @@ function App() {
     return (
       <div className="stack">
         <h2>{x.name || "اسم ناقص"}</h2>
-        {x.photo && <img className="big" src={x.photo} />}
+
         <p>
           {x.cat} / {x.sub} · #{x.id}
         </p>
@@ -1336,17 +898,22 @@ function App() {
         )}
         {info.role === "manager" && (
           <>
-            <details className="labelPreview">
-              <summary>طباعة كود القطعة</summary>
-              <div className="printPart">
-                <b>{info.shop.name}</b>
-                <QRCodeSVG value={"#" + x.id} size={180} marginSize={4} />
-                <span>
-                  {name(x)} • #{x.id}
-                </span>
-              </div>
-              <button onClick={() => window.print()}>طباعة الملصق</button>
-            </details>
+            <button
+              onClick={() =>
+                D({
+                  edit: {
+                    name: x.name,
+                    cat: x.cat,
+                    sub: x.sub,
+                    vehicle: x.vehicle,
+                    model: x.model,
+                    years: x.years,
+                  },
+                })
+              }
+            >
+              نوع جديد
+            </button>
             <button onClick={() => quick("بيع", [{ item: x, qty: 1 }])}>
               <ShoppingCart />
               بيع سريع
@@ -1500,6 +1067,11 @@ function App() {
             <button onClick={() => setInbox("")}>إغلاق</button>
           </div>
         )}
+        {mobile && tab === 0 && (
+          <a href="/field.html" className="panel">
+            دفتر الموبايل • شغل من غير شبكة
+          </a>
+        )}
         {mobile && info.role === "manager" && tab === 0 && (
           <label className="panel stack">
             إرسال صورة للكمبيوتر
@@ -1539,6 +1111,24 @@ function App() {
         )}
         {tab === 0 && (
           <>
+            {!mobile && !info.embeddings && welcome && (
+              <div className="welcome3">
+                <b>أهلاً بيك • ابدأ تجهيز محلك</b>
+                <p>
+                  اكتب بيانات المحل وحدد كلمة مرور، أو ابدأ بإضافة أول قطعة. كل
+                  بياناتك على الكمبيوتر.
+                </p>
+                <button onClick={() => go(5)}>الإعدادات والاستيراد</button>
+                <button
+                  onClick={() => {
+                    localStorage.malekIntro3 = "1";
+                    welcomeSet(false);
+                  }}
+                >
+                  تخطي
+                </button>
+              </div>
+            )}
             <div className="hero">
               <div className="heroTop">
                 <div>
@@ -1549,32 +1139,15 @@ function App() {
                   <h2>بتدوّر على إيه النهارده؟</h2>
                 </div>
                 {info.role === "manager" && (
-                  <button
-                    className="heroMic"
-                    onClick={() => {
-                      go(2);
-                      unlockAudio();
-                      setTimeout(() => {
-                        if (currentTab.current === 2) {
-                          oneShot.current = true;
-                          startListening.current();
-                        }
-                      }, 180);
-                    }}
-                  >
-                    <Mic />
-                    اتكلم مع الملك
+                  <button onClick={() => go(2)}>
+                    <Crown />
+                    اسأل المَلِك
                   </button>
                 )}
               </div>
               {search}
               <div className="flex wrap tools">
-                {!mobile && (
-                  <button onClick={() => go(5)}>
-                    <ScanBarcode />
-                    ربط الموبايل
-                  </button>
-                )}
+                {!mobile && <button onClick={() => go(5)}>ربط الموبايل</button>}
                 {info.role === "manager" && (
                   <>
                     <button onClick={() => quick()}>
@@ -1587,26 +1160,6 @@ function App() {
                     </button>
                   </>
                 )}
-                <label className="camera">
-                  <Camera />
-                  بحث بالشكل
-                  <input
-                    hidden
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) =>
-                      photo(e.target.files[0], async (photo) => {
-                        try {
-                          const items = await api("visual", { photo });
-                          if (items.length) D({ images: items });
-                          else notify("ضيف صور للأصناف الأول");
-                        } catch {
-                          notify("راجع الصورة");
-                        }
-                      })
-                    }
-                  />
-                </label>
               </div>
             </div>
             {!filters.q && (
@@ -1711,6 +1264,19 @@ function App() {
                   onChange={(e) => update({ max: e.target.value })}
                 />
                 <button onClick={() => go(tab)}>مسح الفلاتر</button>
+                <button onClick={() => tableMode(!table)}>
+                  {table ? "شبكة" : "جدول"}
+                </button>
+                {!mobile && (
+                  <a
+                    href={
+                      "/api/report?inventory=1&" + new URLSearchParams(filters)
+                    }
+                    download="inventory.xlsx"
+                  >
+                    تصدير النتائج
+                  </a>
+                )}
               </div>
             </div>
             <div className="heading">
@@ -1726,7 +1292,7 @@ function App() {
         )}
         {[0, 1, 3].includes(tab) && (
           <>
-            <div className="panel products">
+            <div className={"panel products " + (table ? "rows3" : "cards3")}>
               {compact
                 ? Object.entries(
                     Object.groupBy(results.items, (x) => x.name),
@@ -1778,261 +1344,18 @@ function App() {
         )}
         {tab === 2 && (
           <div className="panel chat">
-            {mobile && !navigator.mediaDevices?.getUserMedia && (
-              <small>
-                زر الصوت لرفع تسجيل قصير. أو استخدم ميكروفون الكيبورد.
-              </small>
-            )}
             <div className="flex chatHead">
               <Crown />
               <b>المَلِك</b>
               <button
                 onClick={() => {
-                  unlockAudio();
-                  localStorage.malekSpeak = speak ? "0" : "1";
-                  if (speak) finishVoice();
-                  VV(!speak);
-                  if (!speak) read("أهلا يا حاج");
-                }}
-              >
-                <Volume2 />
-                {speak ? "كتم" : "صوت"}
-              </button>
-              <small>
-                {info.semanticReady ? "بحث بالمعنى" : "بحث بالاسم والكود"} ·{" "}
-                {info.embeddings?.toLocaleString("en-US")} سجل
-              </small>
-              <button
-                onClick={() => {
+                  M([]);
                   context.current = [];
                   approval.current = null;
-                  M([]);
                 }}
               >
                 محادثة جديدة
               </button>
-            </div>
-            <div
-              className={
-                "studio " + (recording ? "listen" : talking ? "reply" : "")
-              }
-            >
-              <button
-                type="button"
-                className="voiceKey"
-                title="اتكلم مع الملك"
-                disabled={decoding || busy}
-                onClick={() => {
-                  if (!recording) {
-                    oneShot.current = !loop.current;
-                    unlockAudio();
-                  }
-                  voice();
-                }}
-              >
-                {talking ? <Volume2 /> : <Mic />}
-              </button>
-              <div className="voiceContent" aria-live="polite">
-                <b>
-                  {talking
-                    ? "الملك بيرد عليك"
-                    : recording
-                      ? "سامعك… اسكت ثانية عشان أرد"
-                      : decoding
-                        ? "بفهم كلامك…"
-                        : busy
-                          ? "بجهّز الرد…"
-                          : "اتكلم مع الملك"}
-                </b>
-                {recording || talking ? (
-                  <div className="soundLines">
-                    {waveform.map((v, i) => (
-                      <i
-                        key={i}
-                        style={{ height: 3 + Math.round(v * 25) + "px" }}
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <span>
-                    {lastTurn && !busy
-                      ? "سمعت «" + lastTurn + "»"
-                      : "اسأل عن قطعة أو سعر وأنا هردّ عليك بصوتي"}
-                  </span>
-                )}
-              </div>
-              <button
-                className="tune"
-                onClick={() => {
-                  showHelp(!help);
-                  if (!help)
-                    api("pronunciation", {})
-                      .then(lex)
-                      .catch(() => {});
-                }}
-              >
-                ضبط الصوت
-              </button>
-            </div>
-            {help && (
-              <div className="audioSetup">
-                <div className="flex wrap">
-                  <button
-                    onClick={() =>
-                      read(
-                        "أهلاً يا حاج، أنا الملك. لو سامعني كويس، الميكروفون جاهز للتجربة.",
-                      )
-                    }
-                  >
-                    اختبار السماعة
-                  </button>
-                  {outputs.length > 0 &&
-                    window.AudioContext?.prototype?.setSinkId && (
-                      <select
-                        aria-label="السماعة"
-                        value={output}
-                        onChange={(e) => {
-                          setOutput(e.target.value);
-                          localStorage.malekOutput = e.target.value;
-                          sound.current
-                            ?.setSinkId(e.target.value)
-                            .catch(() => {});
-                        }}
-                      >
-                        <option value="">السماعة الأساسية</option>
-                        {outputs.map((d) => (
-                          <option key={d.deviceId} value={d.deviceId}>
-                            {d.label}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={dictMode}
-                      onChange={(e) => modeChange(e.target.checked)}
-                    />{" "}
-                    إملاء فقط في زر الكتابة
-                  </label>
-                </div>
-                {replyFile && <audio controls src={replyFile} />}
-                <form
-                  className="words"
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    const form = e.currentTarget;
-                    try {
-                      lex(
-                        await api(
-                          "pronunciation",
-                          Object.fromEntries(new FormData(form)),
-                        ),
-                      );
-                      form.reset();
-                      notify("اتحفظ التصحيح");
-                    } catch (err) {
-                      audioProblem(err.message);
-                    }
-                  }}
-                >
-                  <input
-                    name="heard"
-                    placeholder="الاسم اللي سمعته غلط"
-                    required
-                  />
-                  <input
-                    name="correct"
-                    placeholder="الاسم الصح للقطعة"
-                    required
-                  />
-                  <button>علّم الملك</button>
-                </form>
-                <small>
-                  التصحيح للأسماء فقط. مش بيغيّر الأكواد والكميات.{" "}
-                  {latency && "آخر تسجيل اتحوّل في " + latency + " ثانية"}
-                </small>
-                {Object.entries(lexicon).map(([k, v]) => (
-                  <button
-                    key={k}
-                    onClick={async () =>
-                      lex(await api("pronunciation", { heard: k, correct: "" }))
-                    }
-                  >
-                    {k} ← {v} ×
-                  </button>
-                ))}
-              </div>
-            )}
-            {audioError && (
-              <div className="voiceProblem">
-                {audioError}
-                {replyFile && <audio controls src={replyFile} />}
-              </div>
-            )}
-            <div className="voicebar">
-              {navigator.mediaDevices?.getUserMedia && (
-                <button
-                  className="green"
-                  disabled={!hands && (busy || decoding || recording)}
-                  onClick={() => {
-                    if (hands) {
-                      finishVoice();
-                      return;
-                    }
-                    unlockAudio();
-                    loop.current = true;
-                    handsMode(true);
-                    L("");
-                    startListening.current();
-                  }}
-                >
-                  {hands ? "إنهاء المحادثة" : "محادثة صوتية"}
-                </button>
-              )}
-              {talking && (
-                <button
-                  onClick={() => {
-                    mute();
-                    if (hands) resumeLoop();
-                  }}
-                >
-                  قاطع الملك
-                </button>
-              )}
-              <label>
-                سرعة الصوت{" "}
-                <select
-                  value={rate}
-                  onChange={(e) => {
-                    localStorage.rate = e.target.value;
-                    setRate(Number(e.target.value));
-                  }}
-                >
-                  {[0.85, 1, 1.15, 1.3].map((v) => (
-                    <option key={v}>{v}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={wake}
-                  onChange={(e) => wakeMode(e.target.checked)}
-                />{" "}
-                نداء «يا ملك»
-              </label>
-              {hands && (
-                <small>
-                  {talking
-                    ? "الملك بيرد…"
-                    : recording
-                      ? "الميكروفون مفتوح، اتكلم واسكت ثانية"
-                      : decoding
-                        ? "بسمع التسجيل…"
-                        : "ثانية واحدة…"}
-                </small>
-              )}
             </div>
             <div className="scroll">
               {!messages.length && (
@@ -2055,15 +1378,7 @@ function App() {
                   {m.answer && (
                     <div className="answer">
                       {m.answer}
-                      <button
-                        className="replay"
-                        onClick={() => {
-                          finishVoice();
-                          read(m.answer);
-                        }}
-                      >
-                        اسمع الرد
-                      </button>
+
                       <small>{m.ai ? "المَلِك · Qwen 3.5" : "المَلِك"}</small>
                       {m.token && approval.current === m.token && (
                         <div className="flex">
@@ -2079,17 +1394,7 @@ function App() {
                           </button>
                         </div>
                       )}
-                      {m.items?.map((x) => (
-                        <button key={x.id} onClick={() => choose(x, m)}>
-                          {name(x)} · {money(x.price)} · الرصيد {x.qty ?? "؟"}{" "}
-                          {x.semantic
-                            ? "(قريب في المعنى)"
-                            : x.similar
-                              ? "(مشابه)"
-                              : ""}{" "}
-                          ‹
-                        </button>
-                      ))}
+                      <ChatCards items={m.items} choose={(x) => choose(x, m)} />
                     </div>
                   )}
                 </div>
@@ -2112,69 +1417,7 @@ function App() {
                   </button>
                 ))}
             </div>
-            {(recording || previewAudio || mics.length > 0) && (
-              <div className="dictation">
-                {recording && (
-                  <>
-                    <b>
-                      {level > 3
-                        ? "سامعك… اضغط إيقاف لما تخلص"
-                        : "قرّب من الميكروفون"}
-                    </b>
-                    <meter min={0} max={100} value={level} />
-                  </>
-                )}
-                {!recording && mics.length > 0 && (
-                  <select
-                    aria-label="الميكروفون"
-                    value={mic}
-                    onChange={(e) => {
-                      setMic(e.target.value);
-                      localStorage.malekMic = e.target.value;
-                    }}
-                  >
-                    <option value="">ميكروفون الجهاز الأساسي</option>
-                    {mics
-                      .filter((m) => m.deviceId !== "default")
-                      .map((m, i) => (
-                        <option key={m.deviceId} value={m.deviceId}>
-                          {m.label || "ميكروفون " + (i + 1)}
-                        </option>
-                      ))}
-                  </select>
-                )}
-                {previewAudio && <audio controls src={previewAudio} />}
-                {decoding && <span>بحوّل الصوت لكلام على جهازك…</span>}
-                {dictation && (
-                  <>
-                    <small>راجع الكلام قبل الإرسال · {dictation.model}</small>
-                    {line !== dictation.text && (
-                      <button onClick={() => L(dictation.text)}>
-                        استخدم «{dictation.text}»
-                      </button>
-                    )}
-                    {dictation.text !== dictation.transcript && (
-                      <button onClick={() => L(dictation.transcript)}>
-                        النص الأصلي «{dictation.transcript}»
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
-            <input
-              type="file"
-              ref={voiceFile}
-              hidden
-              style={{ display: "none" }}
-              accept="audio/*"
-              capture="user"
-              onChange={(e) => {
-                const f = e.target.files[0];
-                e.target.value = "";
-                decodeSpeech(f);
-              }}
-            />
+
             <form
               className="flex"
               onSubmit={(e) => {
@@ -2182,34 +1425,12 @@ function App() {
                 ask(line);
               }}
             >
-              <button
-                type="button"
-                disabled={decoding || busy}
-                title="تسجيل صوتي محلي"
-                aria-label="تسجيل صوتي محلي"
-                onClick={() => {
-                  if (!recording) oneShot.current = !dictMode && !loop.current;
-                  voice();
-                }}
-              >
-                <Mic />
-                {recording
-                  ? "إيقاف"
-                  : decoding
-                    ? "تحويل…"
-                    : dictMode
-                      ? "إملاء"
-                      : "اتكلم"}
-              </button>
               <input
                 value={line}
                 onChange={(e) => L(e.target.value)}
-                placeholder="اتكلم مع الملك أو اسأله عن قطعة…"
+                placeholder="اكتب سؤالك للملك…"
               />
-              <button
-                disabled={busy || recording || decoding}
-                className="green"
-              >
+              <button disabled={busy} className="green">
                 <Send />
                 إرسال
               </button>
@@ -2218,29 +1439,31 @@ function App() {
         )}
         {tab === 4 && (
           <div className="panel stack">
-            {!info.history.length && "لسه مفيش تعديلات"}
-            {info.history.map((e) => (
-              <div className="flex event" key={e.id}>
-                <div>
-                  <b>
-                    {e.device} {e.kind} {e.invoice} {e.op} · {name(e.after)}
-                  </b>
-                  <small>
-                    {e.time} · الرصيد {e.before?.qty ?? "؟"} ←{" "}
-                    {e.after.qty ?? "؟"} · {money(e.before?.price)} ←{" "}
-                    {money(e.after.price)}
-                  </small>
+            <Audit rows={info.history}>
+              {(e) => (
+                <div className="flex event" key={e.id}>
+                  <div>
+                    <b>
+                      {e.device} {e.kind} {e.invoice} {e.op} · {name(e.after)}
+                    </b>
+                    <small>
+                      {e.time} · الرصيد {e.before?.qty ?? "؟"} ←{" "}
+                      {e.after.qty ?? "؟"} · {money(e.before?.price)} ←{" "}
+                      {money(e.after.price)}
+                    </small>
+                  </div>
+                  <button onClick={() => undo(e)}>
+                    <Undo2 />
+                    تراجع
+                  </button>
                 </div>
-                <button onClick={() => undo(e)}>
-                  <Undo2 />
-                  تراجع
-                </button>
-              </div>
-            ))}
+              )}
+            </Audit>
           </div>
         )}
         {tab === 5 && (
           <div className="stack">
+            <Health api={api} />
             <div className="panel stack">
               <h2>ربط الموبايل</h2>
               {status?.requested && (
@@ -2358,7 +1581,15 @@ function App() {
                   </small>
                   {status?.fingerprint && (
                     <details>
-                      <summary>بصمة الشهادة</summary>
+                      <summary>شهادة المحل وبصمة الجذر</summary>
+                      <p>
+                        لو ظهر تحذير أمان توقّف. انقل الشهادة من الكمبيوتر بوسيلة
+                        موثوقة وقارن بصمتها قبل تثبيتها بمساعدة المسؤول. تغيير
+                        العنوان ممكن يتطلب شهادة جديدة.
+                      </p>
+                      <a href="/api/trust-root" download="Malek-LAN.cer">
+                        حفظ شهادة المحل
+                      </a>
                       <code
                         style={{
                           overflowWrap: "anywhere",
@@ -2420,11 +1651,16 @@ function App() {
               >
                 <label>
                   اسم المحل
-                  <input name="name" defaultValue={info.shop.name} required />
+                  <input name="name" defaultValue={info.shop.name} />
                 </label>
                 <label>
                   التليفون
                   <input name="phone" defaultValue={info.shop.phone} />
+                  <input
+                    placeholder="العنوان"
+                    name="address"
+                    defaultValue={info.shop.address || ""}
+                  />
                 </label>
                 <label>
                   النشاط
@@ -2457,10 +1693,10 @@ function App() {
                 </a>
               </div>
               <label>
-                استيراد Excel
+                استيراد Excel أو CSV
                 <input
                   type="file"
-                  accept=".xlsx"
+                  accept=".xlsx,.csv"
                   onChange={(e) => upload(e.target.files[0], "import")}
                 />
               </label>

@@ -8,10 +8,10 @@ using System.Reflection;
 class MalekSetup {
  [STAThread] static int Main(string[] args) {
     bool check=args.Length==2&&args[0]=="--extract-test";
-    string target=check?Path.GetFullPath(args[1]):Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MalekInventory");
+    string target=check?Path.GetFullPath(args[1]):Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MalekInventoryV3");
     try{
       if(Directory.Exists(target))throw new IOException("المجلد موجود بالفعل. لن يتم استبدال بياناتك.\n"+target);
-      if(!check && MessageBox.Show("تثبيت ملك على الجهاز؟\n"+target+"\nيلزم توفر مساحة ١٢ جيجا وصوت عربي في ويندوز للرد الصوتي.","ملك",MessageBoxButtons.OKCancel)!=DialogResult.OK)return 0;
+      if(!check && MessageBox.Show("تثبيت ملك ٣ على الجهاز؟\n"+target+"\nيلزم توفر مساحة ١٢ جيجا.","ملك",MessageBoxButtons.OKCancel)!=DialogResult.OK)return 0;
       using(var file=File.OpenRead(Assembly.GetExecutingAssembly().Location)){
         file.Position=file.Length-40;
         var reader=new BinaryReader(file);
@@ -47,7 +47,7 @@ class MalekSetup {
       }
       if(!check){
         string exe=Path.Combine(target,"Malek.exe");
-        string link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"Malek.lnk");
+        string link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"Malek V3.lnk");
         if(!File.Exists(link)){
           dynamic w=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
           dynamic sc=w.CreateShortcut(link);

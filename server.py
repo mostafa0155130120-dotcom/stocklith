@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse,Response,JSONResponse
 from fastapi.staticfiles import StaticFiles
 home=root/('testdata' if '--test' in sys.argv else 'data')
 home.mkdir(exist_ok=True)
-port=18643 if '--test' in sys.argv else 18641
+port=18643 if '--test' in sys.argv else 18651
 url=f'http://127.0.0.1:{port}'
 def pack(x):return json.dumps(x,ensure_ascii=False,allow_nan=False)
 def database():
@@ -25,10 +25,13 @@ def database():
     if subprocess.call(args+['status'],stdout=subprocess.DEVNULL):
         subprocess.run(args+['-o',f'-h 127.0.0.1 -p {port+10000}','-l',home/'database.log','-w','start'],check=True)
     db=psycopg.connect(host='127.0.0.1',port=port+10000,user='malek',password=key.read_text(),dbname='postgres',autocommit=True)
+    if Path(db.execute('show data_directory').fetchone()[0]).resolve()!=folder.resolve():
+        db.close()
+        raise RuntimeError('قاعدة متصلة بمجلد آخر')
     db.execute('CREATE TABLE IF NOT EXISTS records(kind text, id integer, body jsonb, primary key(kind,id))')
     return db
 def norm(t):
-    s=str(t or '').lower().translate(str.maketrans('أإآىة٠١٢٣٤٥٦٧٨٩','ااايه0123456789'))
+    s=re.sub('[\u064b-\u065f]','',str(t or '')).lower().translate(str.maketrans('أإآىة٠١٢٣٤٥٦٧٨٩','ااايه0123456789'))
     s=re.sub('[^a-z0-9ء-ي#]+',' ',s).strip()
     for a,b in [('ديسك','دسك'),('تيواني','تايواني'),('كبوت','كبود'),('طلمبه','طرمبه'),('فوانيس','فانوس'),('فلاتر','فلتر'),('ردياتير','ريداتير'),('دبرياش','دبرياج')]:s=s.replace(a,b)
     return s
@@ -61,7 +64,7 @@ def classify(x):
     hits=[(m.start(),i,g,w) for i,(g,w,r) in enumerate(rules) if (m:=r.search(title))]
     _,_,cat,sub=min(hits,default=(0,0,'غير مصنف','أخرى'))
     x.update(cat=cat,sub=sub)
-import catalogue, retrieval, mobile, assistant_local
+import catalogue, retrieval, mobile, assistant_local, inventory3 as v3
 import tempfile, wave
 import offline,asyncio
 from fastapi import WebSocket
@@ -102,8 +105,10 @@ vocabulary=set()
 def index(x):
     vocabulary.update(norm(str(x.get("name",""))+" "+str(x.get("alias",""))).split())
     vectors[x['id']]=grams(norm(x['name']))
-    keys[x['id']]=norm(' '.join(str(x.get(k,'')) for k in 'name code brand origin vehicle alias cat sub fits barcode alternatives'.split()))
+    keys[x['id']]=norm(' '.join(str(x.get(k,'')) for k in 'name code brand origin vehicle alias cat sub fits years model alternatives'.split()))
+    v3.lex.add(x['id'],keys[x['id']])
 def rebuild():
+    v3.lex.clear()
     vocabulary.clear()
     keys.clear()
     vectors.clear()
@@ -115,7 +120,7 @@ def init():
     items=json.loads(gzip.decompress(Path('catalog.gz').read_bytes()))
     if not parts:
         opening=Path('opening.gz')
-        use_opening=port==18641 and opening.is_file()
+        use_opening=port==18651 and opening.is_file()
         if use_opening:
             saved=json.loads(gzip.decompress(opening.read_bytes()))
             require(saved and all('rev' in x and 'id' in x and 'qty' in x for x in saved),'راجع نسخة افتتاح المخزون')
@@ -147,7 +152,8 @@ def snapshot():return gzip.compress(pack({k:list(t.values()) for k,t in state.it
 def require(ok,msg):
     if not ok:raise HTTPException(400,msg)
 def search(q,filters={},limit=25,offset=0,scope=None):
-    query=norm(q)
+    query=norm(q).replace('كلاتش','دبرياج').replace('كلتش','دبرياج')
+    shortages=v3.shortages(parts) if filters.get('mode')=='ناقص' else set()
     query=' '.join({'الزيت':'زيت','الهوا':'هواء','هوا':'هواء','المياه':'مياه','مصباح':'لمبه','مصابيح':'لمبه','انوار':'فانوس','بلفلاتر':'فلتر','دبرياجات':'دبرياج','طاسات':'طاسات','البنزين':'بنزين','الفرامل':'فرامل','الموتور':'موتور','الدبرياج':'دبرياج'}.get(w,w) for w in query.split())
     inferred=False
     if re.search('تنقي|تنضف|ينقي|تصف[يى]|تنظف|ينضف|ينظف|تنقيه',query):
@@ -168,16 +174,17 @@ def search(q,filters={},limit=25,offset=0,scope=None):
         if i not in parts:continue
         x=parts[i]
         if bool(x.get('archived'))!=(mode=='أرشيف'):continue
-        if any(filters.get(k) and filters[k]!=x.get(k) for k in ('cat','sub','origin','brand','vehicle')):continue
+        if filters.get('origin') and v3.origin(x)!=filters['origin']:continue
+        if any(filters.get(k) and filters[k]!=x.get(k) for k in ('cat','sub','brand','vehicle')):continue
         if filters.get('max') and (not x.get('price') or x['price']>float(filters['max'])):continue
         qty=x['qty']
-        if mode=='متاح' and not qty or mode=='ناقص' and (qty is None or qty>x.get('minimum',2)) or mode=='نفد' and qty!=0 or mode=='مفضلة' and not x.get('fav') or mode=='مراجعة' and not x.get('review') or mode=='تصنيف تقديري' and not x.get('method','').startswith('تقديري'):continue
+        if mode=='متاح' and not qty or mode=='ناقص' and i not in shortages or mode=='نفد' and qty!=0 or mode=='مفضلة' and not x.get('fav') or mode=='مراجعة' and not x.get('review') or mode=='تصنيف تقديري' and not x.get('method','').startswith('تقديري'):continue
         text=keys[i]
         code=norm(x['code']).replace(' ','')
         if query.startswith('#'):
             if query!='#'+str(i):continue
             score=200
-        elif query and query==norm(x.get('barcode')):score=210
+        elif code and q.strip().casefold()==x['code'].strip().casefold():score=220
         elif query and query==norm(x.get('alias')):score=190
         elif query and query.replace(' ','')==code:score=180
         elif all(w in text for w in words):
@@ -213,7 +220,7 @@ def search(q,filters={},limit=25,offset=0,scope=None):
             score,i=pair
             title=norm(parts[i]['name'])
             overlap=len(set(words)&set(title.split()))
-            return (score>=180,score>=100,score+overlap*4+6*(query==title)+12*(query in title)+5*int(query in norm(parts[i].get('alias')))+8*(query==norm(parts[i].get('sub')))+int(bool(parts[i]['qty'])))
+            return (score>=180,score>=100,score+v3.lex.score(i,words)+overlap*4+6*(query==title)+12*(query in title)+5*int(query in norm(parts[i].get('alias')))+8*(query==norm(parts[i].get('sub')))+int(bool(parts[i]['qty'])))
         rows.sort(key=rerank,reverse=True)
     if filters.get('sort'):rows.sort(key=lambda r:parts[r[1]].get('price') or 1e12)
     if query:rows=[r for r in rows if r[0]>=100]+[r for r in rows if r[0]<100][:12]
@@ -244,7 +251,7 @@ def login(b:dict):
     def hashpw(s):return hashlib.scrypt(s.encode(),salt=salt.encode(),n=16384,r=8,p=1).hex()
     require(not old or secrets.compare_digest(old['hash'],hashpw(b['password'])),'كلمة المرور غلط')
     if b.get('new'):
-        require(len(b['new'])>=6,'اكتب ٦ حروف على الأقل')
+        require(len(b['new'])>=10,'اكتب ١٠ حروف على الأقل')
         config[1]=dict(id=1,salt=salt,hash=hashpw(b['new']))
         put('config',config[1])
         pairing.stop()
@@ -261,8 +268,10 @@ def logout(req:Request):
 @app.get('/api/info')
 def info():
     with lock:
+
         facets={k:sorted({x[k] for x in parts.values() if x.get(k)}) for k in ['cat','origin','vehicle','brand']}
         facets['cat']=sorted(set(facets['cat'])|groups.keys())
+        facets['origin']=sorted({v3.origin(x) for x in parts.values()})
         facets['subs']={c:sorted({x['sub'] for x in parts.values() if x['cat']==c}) for c in facets['cat']}
         admin=access.get()=='manager'
         return dict(**facets,role=access.get(),shop=offline.profile(home),ram=ram,licenseKind=license_info.get('kind',''),embeddings=len(parts),semanticReady=semantic is not None,locked=bool(config),history=list(logs.values())[-120:][::-1] if admin else [],chats=list(chats.values())[-25:] if admin else [],ai=model_ready(),counts={c:sum(x['cat']==c and not x.get('archived') for x in parts.values()) for c in facets['cat']})
@@ -295,21 +304,26 @@ def write_change(b,event_id=None):
     op=b['op']
     old=parts.get(b.get('id'))
     require(old or op=='إضافة','اختار الصنف')
-    if old:require(old['rev']==b.get('rev'),'البيانات اتغيرت، افتح الصنف من جديد')
+    if old:require(op!='إضافة' and old['rev']==b.get('rev'),'البيانات اتغيرت، افتح الصنف من جديد')
     x=dict(old) if old else dict(id=max(parts,default=0)+1,rev=0,source='يدوي')
     if op=='تراجع' and not event_id:require(not logs[b['event']].get('group'),'ارجع العملية المجمعة بالكامل من السجل')
     if old and old.get('archived'):require(op in ('أرشفة','تراجع','مفضلة'),'الصنف مؤرشف')
     if op in ('تعديل','إضافة'):
-        for k in 'name code cat sub brand alias origin vehicle qty price note place photo'.split():x[k]=b['item'].get(k,'')
-        require(x['name'].strip() and x['cat'].strip(),'الاسم والقسم مطلوبين')
-        if old and (old['cat']!=x['cat'] or old['sub']!=x['sub'] or old['name']!=x['name']):x['method']='يدوي'
+
+        for k in 'name code cat sub brand alias origin vehicle note place years model family'.split():x[k]=str(b['item'].get(k,x.get(k,'')) or '').strip()
+        for k in ('qty','price','cost'):x[k]=b['item'].get(k,x.get(k))
+        require(x.get('cost') is None or type(x['cost']) in (int,float) and 0<=x['cost']<1e10,'راجع الشراء')
+        x['cat']=x['cat'] or 'غير مصنف'
+        x['specific']=bool(b['item'].get('specific',x.get('specific')))
+        require(bool(x['name']),'اكتب اسم القطعة')
         if op=='إضافة':
-            identity=lambda item:tuple(norm(item.get(k,'')) for k in ('name','code','brand'))
+            if x['code']:require(not any(y['code'].casefold()==x['code'].casefold() and not y.get('archived') for y in parts.values()),'الكود مسجل، راجع القطعة قبل الإضافة')
+            identity=lambda item:tuple(norm(item.get(k,'')) for k in ('name','code','brand','origin','vehicle','model','years'))
             require(not any(identity(item)==identity(x) and not item.get('archived') for item in parts.values()),'الصنف بنفس الاسم والكود والنوع موجود بالفعل')
         if 'minimum' in b['item']:
             x['minimum']=int(b['item']['minimum'] or 0)
             require(0<=x['minimum']<100000,'راجع حد التنبيه')
-        for k in ('alternatives','fits','barcode'):
+        for k in ('alternatives','fits'):
             if k in b['item']:x[k]=b['item'][k]
         x['sub']=x['sub'] or 'أخرى'
         x['review']='' if x['price'] and x['qty']!=None else 'راجع الرصيد أو السعر'
@@ -332,6 +346,7 @@ def write_change(b,event_id=None):
     if op=='زيادة' and b.get('unit'):x['cost']=b['unit']
     require(x['qty']==None or type(x['qty'])==int and 0<=x['qty']<1e9,'الرصيد مش كفاية أو العدد غلط')
     require(x['price']==None or type(x['price']) in (float,int) and 0<=x['price']<1e10,'السعر غير صالح')
+    if op in ('تعديل','إضافة') and not old:x.setdefault('minimum',0)
     x['rev']=(old or {}).get('rev',0)+1
     e=dict(device=actor.get(),id=event_id or max(logs,default=0)+1,op=op,before=old,after=x,time=datetime.datetime.now().isoformat(' ',timespec='seconds'))
     put('part',x)
@@ -362,82 +377,12 @@ pending={}
 async def upload(mode:str,req:Request):
     raw=await req.body()
     require(len(raw)<100_000_000,'الملف كبير')
-    if mode=='restore':
-        try:
-            payload=json.loads(gzip.decompress(raw))
-            require(isinstance(payload['part'],list) and all('rev' in x and 'id' in x and 'name' in x for x in payload['part']),'نسخة غير صالحة')
-            with lock,db.transaction():
-                (home/f'previous-{time.time_ns()}.gz').write_bytes(snapshot())
-                for k in ('part','log','chat','bill'):
-                    db.execute('DELETE FROM records WHERE kind=%s',(k,))
-                    for x in payload.get(k,[]):put(k,x)
-            with lock:
-                orders_api.pending.clear()
-                assistant.pending.clear()
-                pending.clear()
-                reload()
-            return True
-        except Exception:raise HTTPException(400,'راجع ملف النسخة الاحتياطية')
-    try:book=openpyxl.load_workbook(io.BytesIO(raw),read_only=True,data_only=True)
-    except Exception:raise HTTPException(400,'اختار ملف xlsx')
-    def key(x):return tuple(norm(x[k]) for k in ('name','code','brand'))
-    known={key(x) for x in parts.values()}
-    new=[]
-    skipped=0
-    for sheet in book:
-        rows=sheet.values
-        first=next(rows,())
-        aliases=['الصنف|اسم القطعة|اسم الصنف|القطعة|الوصف|name|item|description','الكود|كود|رقم القطعة|sku|code|part number','النوع|الماركة|brand|type','السعر|سعر البيع|سعر|price|sale price','الرصيد|الكمية|العدد|كمية|qty|quantity|stock','القسم|category','الفرعي|subcategory','المنشأ|origin','العربية|vehicle','المسميات|alias','المكان|الرف|place','الملاحظات|note']
-        names=[norm(v) for v in first]
-        def column(group):
-            return next((names.index(norm(v)) for v in group.split('|') if norm(v) in names),None)
-        order=[column(group) for group in aliases]
-        standard=order[0] is not None and any(i is not None for i in order[1:5])
-        header=list(next(rows,())) if not standard else []
-        a=header[:1]==['اجمالي السعر']
-        require(standard or a or header[:1]==['T'],'استخدم تنسيق الملف الأصلي أو تصدير البرنامج')
-        if not standard:next(rows,None)
-        for line,row in enumerate(rows,2 if standard else 4):
-            if standard:row=[row[i] if i is not None and i<len(row) else None for i in order]
-            cells=list(row)+[None]*13
-            def text(i):return str(cells[i] if cells[i]!=None else '').strip()
-            def num(i):
-                v=cells[i]
-                if isinstance(v,str):
-                    v=v.strip().translate(str.maketrans('٠١٢٣٤٥٦٧٨٩٫','0123456789.'))
-                    if re.fullmatch(r'(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?',v):
-                        v=float(v.replace(',',''))
-                    else:return None
-                return v if type(v) in (float,int) and v>=0 else None
-            j=0 if standard else 4 if a else 3
-            name=text(j)
-            if not name or norm(name) in ('الاجمالي','الصنف'):continue
-            qty=num(4 if standard else j-1)
-            if qty is not None and not float(qty).is_integer():qty=None
-            warehouse=num(2) if a else 0
-            price=num(3 if standard else j+2)
-            x=make(dict(name=name,code=text(j+1),brand=text(2 if standard else j+3),price=price,qty=qty,store=warehouse,source=f'{sheet.title}/{line}',review='' if price and qty!=None and warehouse!=None else 'راجع السعر والرصيد'))
-            if not standard:x.update(note=text(8 if a or sheet.title.startswith('ميكانيكا') else 7),place=text(9 if a or sheet.title.startswith('ميكانيكا') else 8))
-            if standard:x.update({k:text(i) or x.get(k,'') for i,k in enumerate('cat sub origin vehicle alias place note'.split(),5)})
-            if key(x) in known:skipped+=1;continue
-            known.add(key(x))
-            new.append(x)
-    pending.clear()
-    token=secrets.token_hex(10)
-    pending[token]=(len(parts),new)
-    return dict(token=token,count=len(new),skipped=skipped,examples=new[:5])
+    from starlette.concurrency import run_in_threadpool
+    return await run_in_threadpool(v3.stage,sys.modules[__name__],mode,raw)
+
 @app.post('/api/import')
 def commit(b:dict):
-    with lock:
-        require(b['token'] in pending,'ارفع الملف من جديد')
-        n,new=pending.pop(b['token'])
-        require(n==len(parts),'راجع الملف من جديد')
-        (home/f'import-{time.time_ns()}.gz').write_bytes(snapshot())
-        with db.cursor().copy('COPY records FROM STDIN') as cp:
-            for i,x in enumerate(new,max(parts,default=0)+1):cp.write_row(('part',i,pack(dict(x,id=i))))
-        reload()
-        return True
-
+    return v3.accept(sys.modules[__name__],b)
 engine_port=11487 if (offline.engine/'ollama.exe').exists() else 11434
 ollama=f'http://127.0.0.1:{engine_port}/api/'
 model='qwen3.5:4b'
@@ -449,10 +394,7 @@ def generate(prompt,schema,photo=None):
     if photo:params['images']=[photo.split(',')[-1]]
     reply=json.load(urllib.request.urlopen(ollama+'generate',pack(params).encode(),timeout=100))
     return json.loads(reply['response'])
-@app.post('/api/scan')
-def scan(b:dict):
-    try:return generate('Read the printed automotive part number. Return code only or empty if unclear.',{'type':'object','properties':{'code':{'type':'string'}},'required':['code']},b['photo'])
-    except Exception:raise HTTPException(400,'معرفتش أقرأ الصورة. اتأكد إن Ollama شغال')
+
 import orders,paper
 orders_api=orders.Orders(sys.modules[__name__])
 
@@ -478,10 +420,11 @@ def needs():
     ws=wb.active
     ws.sheet_view.rightToLeft=True
     ws.append(['الصنف','الكود','النوع','الرصيد','حد التنبيه','كمية مقترحة'])
+    missing=v3.shortages(parts)
     row=1
     for x in list(parts.values()):
-        minimum=x.get('minimum',2)
-        if not x.get('archived') and x['qty'] is not None and x['qty']<=minimum:
+        minimum=x.get('minimum',0)
+        if x['id'] in missing:
             ws.append([x['name'],x['code'],x['brand'],x['qty'],minimum,minimum+1-x['qty']])
             row+=1
             for col in (1,2,3):ws.cell(row,col).data_type='s'
@@ -511,6 +454,11 @@ def invoice(b:dict):
             for choice in row['choices']:
                 choice['remembered']=choice['id'] in remembered
                 choice['lastCost']=parts[choice['id']].get('cost')
+            for i in remembered:
+                if i in parts and not parts[i].get('archived') and all(c['id']!=i for c in row['choices']):
+                    x=parts[i]
+                    if not row.get('code') or x['code'].casefold()==row['code'].casefold():
+                        row['choices'].append(dict(x,remembered=True,lastCost=x.get('cost'),similar=True))
             row['choices'].sort(key=lambda c:not c.get('remembered'))
         result['duplicate']=any(not e.get('reversed') and e.get('digest')==result['digest'] for e in logs.values())
     return result
@@ -545,17 +493,13 @@ def related(b:dict):
     if access.get()!='manager':result=[public_part(y) for y in result]
     return sorted(result,key=lambda v:v['reason'])[:40]
 
-@app.post('/api/visual')
-def visual(b:dict):
-    import visual_search
-    return visual_search.match(b['photo'],[public_part(x) for x in list(parts.values())])
+
 
 assistant=assistant_local.Assistant(sys.modules[__name__])
 
 @app.post('/api/chat')
 def chat(b:dict):
-    clean,_=assistant_local.conversation.route(norm(b['text']))
-    return orders.compound(sys.modules[__name__],dict(b,text=clean)) or assistant.ask(b)
+    return v3.route(sys.modules[__name__],b)
 
 @app.post('/api/mobile')
 def mobile_mode(b:dict):
@@ -565,25 +509,7 @@ def mobile_mode(b:dict):
     pairing.stop()
     return True
 
-@app.post('/api/pronunciation')
-def pronunciation(b:dict):
-    import speech
-    return speech.learn(home,b) if b else speech.dictionary(home)
 
-@app.post('/api/voice')
-async def voice(req:Request):
-    from starlette.concurrency import run_in_threadpool
-    raw=await req.body()
-    require(44<len(raw)<1_100_000,'التسجيل طويل أو فاضي')
-    try:
-        with wave.open(io.BytesIO(raw)) as wav:
-            require(wav.getnchannels()==1 and wav.getframerate()==16000 and wav.getsampwidth()==2 and 0<wav.getnframes()<=500000,'راجع صيغة التسجيل')
-    except (wave.Error,EOFError,ValueError):raise HTTPException(400,'راجع التسجيل')
-    return await run_in_threadpool(transcribe,raw)
-
-def transcribe(raw):
-    from speech import recognize
-    return recognize(raw,tools/'ai',home)
 
 @app.get('/api/pair-status')
 def pair_status():
@@ -600,9 +526,7 @@ def activate(b:dict):
 @app.post('/api/shop')
 def shop_config(b:dict):
     return offline.set_profile(home,b)
-@app.post('/api/speak')
-def speak(b:dict):
-    return Response(offline.speak(b.get('text',''),home),media_type='audio/wav',headers={'Cache-Control':'no-store'})
+
 @app.post('/api/handoff')
 def handoff(b:dict):
     import base64
@@ -642,6 +566,7 @@ async def live(ws:WebSocket):
         await ws.close(code=1008)
     except (OSError,RuntimeError):pass
 
+v3.routes(app,sys.modules[__name__])
 app.mount('/',StaticFiles(directory='web',html=True))
 if __name__=='__main__':
     try:
@@ -670,9 +595,9 @@ if __name__=='__main__':
                 tmp=dest.with_suffix('.tmp')
                 tmp.write_bytes(raw)
                 tmp.replace(dest)
+                for old in sorted(home.glob('backup-????-??-??.gz'))[:-30]:old.unlink()
             except OSError:continue
     threading.Thread(target=periodic_backup,daemon=True).start()
     try:uvicorn.run(app,host='127.0.0.1',port=port,access_log=False)
     finally:
         if child:child.terminate()
-

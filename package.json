@@ -7,7 +7,6 @@
   "dependencies": {
     "@embedded-postgres/windows-x64": "19.0.0-beta.20",
     "@fontsource/tajawal": "^5.2.0",
-    "@zxing/browser": "^0.2.1",
     "esbuild": "^0.28.2",
     "lucide-react": "^1.96.0",
     "qrcode.react": "^4.2.0",

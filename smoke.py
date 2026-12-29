@@ -12,6 +12,7 @@ def reject(fn):
 def find(i):
     return post('search',q='#'+str(i))['items'][0]
 items=[find(i) for i in [1,2]]
+assert all(x['name'].startswith('تجربة') for x in items)
 ref=str(uuid.uuid4())
 rows=[dict(id=x['id'],rev=x['rev'],qty=2,cost=85,reviewed=True) for x in items]
 def prepare():

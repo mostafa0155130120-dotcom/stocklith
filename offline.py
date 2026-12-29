@@ -38,29 +38,14 @@ def launch(home,port):
     env=dict(os.environ,OLLAMA_NO_CLOUD='1',OLLAMA_HOST=f'127.0.0.1:{port}',OLLAMA_MODELS=str(engine/'models'),OLLAMA_MAX_LOADED_MODELS='1',OLLAMA_NUM_PARALLEL='1',OLLAMA_KEEP_ALIVE='2m')
     with (home/'engine.log').open('ab') as log:
         return subprocess.Popen([exe,'serve'],cwd=engine,env=env,stdout=log,stderr=log,creationflags=subprocess.CREATE_NO_WINDOW)
-import functools
-voice_lock=threading.Lock()
-@functools.lru_cache(maxsize=12)
-def speak(text,home):
-    text=re.sub(r'#(\d+)',r' رقم \1 ',str(text)[:600])
-    text=re.sub(r'(?<=\d),(?=\d{3}\b)','',text)
-    text=re.sub(r'[^\w\s.،؟!%+-]', ' ',text.replace('×',' في ').replace('=',' يساوي ').replace('•','، '))
-    text=text.replace('المَلِك','المَلِك').replace('يا حاج','يا حَاجّ').replace('بكام','بِكام').replace('فلتر','فِلتر').replace('دبرياج','دِبرياج').replace('تلات','تَلات').replace('مفيش','مَفيش')
-    if not text.strip():raise HTTPException(400,'مفيش كلام يتقري')
-    try:
-        with voice_lock,tempfile.TemporaryDirectory(dir=home) as tmp:
-            src=Path(tmp)/'input.txt'
-            out=Path(tmp)/'reply.wav'
-            src.write_text(text,'utf8')
-            subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-File',root/'speak.ps1',src,out],capture_output=True,timeout=22,check=True,creationflags=subprocess.CREATE_NO_WINDOW)
-            return out.read_bytes()
-    except (OSError,subprocess.SubprocessError):raise HTTPException(503,'فعّل صوت عربي محلي في إعدادات الكلام في ويندوز.')
+
 def profile(home):
     path=home/'shop.json'
     return json.loads(path.read_text('utf8')) if path.exists() else dict(name='ملك الياباني',phone='',color='#08786e',logo='',activity='قطع غيار')
 def set_profile(home,b):
-    values={k:str(b.get(k,'')).strip()[:65] for k in ('name','phone','activity','color')}
-    if not values['name'] or not re.fullmatch('#[0-9a-fA-F]{6}',values['color']):raise HTTPException(400,'راجع الاسم واللون')
+    values={k:str(b.get(k,'')).strip()[:65] for k in ('name','phone','activity','color','address')}
+    values['name']=values['name'] or 'ملك الياباني'
+    if not re.fullmatch('#[0-9a-fA-F]{6}',values['color']):raise HTTPException(400,'راجع الاسم واللون')
     logo=b.get('logo','')
     if logo and (len(logo)>600000 or not re.fullmatch('data:image/(jpeg|png|webp);base64,[a-zA-Z0-9+/=]+',logo)):raise HTTPException(400,'اختار صورة أصغر')
     values['logo']=logo
@@ -68,4 +53,3 @@ def set_profile(home,b):
     tmp.write_text(json.dumps(values),'utf8')
     tmp.replace(home/'shop.json')
     return values
-

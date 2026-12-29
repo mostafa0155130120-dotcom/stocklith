@@ -1,0 +1,285 @@
+import React, { useState, useEffect } from "react";
+export function ChatCards({ items = [], choose }) {
+  const [limit, L] = useState(4),
+    [q, Q] = useState("");
+  if (!items.length) return null;
+  let list = items.filter((x) =>
+    [x.name, x.code, x.brand, x.origin].join(" ").includes(q),
+  );
+  return (
+    <div>
+      <small>{list.length} نتيجة في الرسالة</small>
+      {items.length > 4 && (
+        <input
+          placeholder="فلتر النتائج"
+          value={q}
+          onChange={(e) => Q(e.target.value)}
+        />
+      )}
+      <div className="choices3">
+        {list.slice(0, limit).map((x) => (
+          <button key={x.id} onClick={() => choose(x)}>
+            <b>{x.name}</b>
+            <small>
+              {x.brand} {x.origin} · {x.code}
+            </small>
+            <span>
+              {x.price ?? "؟"} ج · الرصيد {x.qty ?? "؟"}{" "}
+              {x.similar ? " • مشابه" : ""}
+            </span>
+          </button>
+        ))}
+      </div>
+      {list.length > limit && (
+        <button onClick={() => L(limit + 6)}>عرض المزيد</button>
+      )}
+    </div>
+  );
+}
+export function Health({ api }) {
+  const [h, H] = useState(null),
+    [err, E] = useState("");
+  const [files, F] = useState([]);
+  function load() {
+    api("received")
+      .then(F)
+      .catch(() => {});
+    api("health3")
+      .then(H)
+      .catch((e) => E(e.message));
+  }
+  useEffect(load, []);
+  return (
+    <details className="panel" open>
+      <summary>حالة النظام · الإصدار ٣</summary>
+      {err}
+      {h && (
+        <>
+          <a href="/field.html">دفتر الموبايل ونقل ملف مشفّر</a>
+          <details>
+            <summary>صور فواتير الموبايل ({files.length})</summary>
+            {files.map((f, i) => (
+              <p key={f}>
+                <a download={f + ".jpg"} href={"/api/received/" + f}>
+                  حفظ فاتورة {i + 1} للمراجعة
+                </a>
+              </p>
+            ))}
+          </details>
+          <p>
+            قاعدة البيانات متصلة · {h.indexed} صنف في الفهرس · البحث الدلالي{" "}
+            {h.semantic ? "جاهز" : "متوقف"} · الموديل {h.ai ? "جاهز" : "متوقف"}
+          </p>
+          <p>
+            المتاح {h.free} جيجا · آخر نسخة {h.backup}
+          </p>
+          <p>
+            رصيد مجهول {h.unknown} · أسعار للمراجعة {h.prices} · أكواد مكررة{" "}
+            {h.duplicates}
+          </p>
+          <div className="flex wrap">
+            <a download="catalog.xlsx" href="/api/template">
+              قالب إكسيل
+            </a>
+            <button
+              onClick={() =>
+                api("reindex", {})
+                  .then(load)
+                  .catch((e) => E(e.message))
+              }
+            >
+              تحديث الفهرس
+            </button>
+          </div>
+        </>
+      )}
+    </details>
+  );
+}
+export function Audit({ rows, children }) {
+  const now = new Date(),
+    day = new Date(now - now.getTimezoneOffset() * 60000)
+      .toISOString()
+      .slice(0, 10);
+  const [start, A] = useState(""),
+    [end, B] = useState(""),
+    [kind, K] = useState(""),
+    [q, Q] = useState("");
+  return (
+    <>
+      <div className="flex wrap">
+        <input
+          placeholder="بحث في آخر ١٢٠ حركة"
+          value={q}
+          onChange={(e) => Q(e.target.value)}
+        />
+        <input type="date" value={start} onChange={(e) => A(e.target.value)} />
+        <input type="date" value={end} onChange={(e) => B(e.target.value)} />
+        <select value={kind} onChange={(e) => K(e.target.value)}>
+          <option value="">كل العمليات</option>
+          {[
+            "بيع",
+            "خصم",
+            "زيادة",
+            "توريد",
+            "سعر",
+            "أسعار",
+            "مرتجع",
+            "جرد",
+            "استيراد",
+          ].map((x) => (
+            <option key={x}>{x}</option>
+          ))}
+        </select>
+        <a
+          download="today.xlsx"
+          href={"/api/report?start=" + day + "&end=" + day}
+        >
+          تصدير اليوم
+        </a>
+        <a
+          download="events.xlsx"
+          href={"/api/report?" + new URLSearchParams({ start, end, kind })}
+        >
+          تصدير الفترة
+        </a>
+      </div>
+      {rows
+        .filter(
+          (e) =>
+            (!start || e.time >= start) &&
+            (!end || e.time.slice(0, 10) <= end) &&
+            (!kind || [e.kind, e.op].includes(kind)) &&
+            [e.after.name, e.after.code, e.device].join(" ").includes(q),
+        )
+        .map(children)}
+    </>
+  );
+}
+const labels = {
+  name: "الاسم",
+  qty: "العدد",
+  price: "بيع",
+  cost: "شراء",
+  code: "كود",
+  origin: "المنشأ",
+  brand: "الماركة",
+  vehicle: "العربية",
+  model: "موديل",
+  years: "السنة",
+  cat: "القسم",
+  sub: "الفرعي",
+};
+export function Importer({ data, api, done }) {
+  const [r, R] = useState(data),
+    [busy, B] = useState(false),
+    [dirty, D] = useState(false),
+    [err, E] = useState("");
+  async function run(map) {
+    B(true);
+    E("");
+    try {
+      const res = await api("import", {
+        token: r.token,
+        confirm: !map,
+        mapping: map
+          ? Object.fromEntries(r.meta.map((x) => [x.title, x]))
+          : null,
+      });
+      if (map) {
+        R(res);
+        D(false);
+      } else done();
+    } catch (e) {
+      E(e.message);
+    } finally {
+      B(false);
+    }
+  }
+  return (
+    <div className="stack">
+      <h2>{r.restore ? "مراجعة الاسترجاع" : "مراجعة الاستيراد"}</h2>
+      {r.restore ? (
+        <p>
+          هتستبدل المخزون بـ {r.count} صنف و{r.logs} حركة
+        </p>
+      ) : (
+        <>
+          <p>
+            إضافة {r.count - r.updates} · تحديث {r.updates} · مكرر أو بلا تغيير{" "}
+            {r.skipped}
+          </p>
+          {r.meta.map((m) => (
+            <details key={m.title}>
+              <summary>{m.title} · ربط الأعمدة</summary>
+              <label>
+                رقم صف العنوان
+                <input
+                  type="number"
+                  min="1"
+                  defaultValue={m.row}
+                  onChange={(e) => {
+                    m.row = +e.target.value;
+                    D(true);
+                  }}
+                />
+              </label>
+              <div className="grid">
+                {Object.entries(labels).map(([k, v]) => (
+                  <label key={k}>
+                    {v}
+                    <select
+                      defaultValue={m.mapping[k] ?? ""}
+                      onChange={(e) => {
+                        if (e.target.value === "") delete m.mapping[k];
+                        else m.mapping[k] = +e.target.value;
+                        D(true);
+                      }}
+                    >
+                      <option value="">تجاهل</option>
+                      {m.columns.map((c, i) => (
+                        <option key={i} value={i}>
+                          {i + 1} · {c}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+              </div>
+            </details>
+          ))}
+          <button disabled={busy} onClick={() => run(true)}>
+            تحديث المعاينة
+          </button>
+          <div style={{ maxHeight: 220, overflow: "auto" }}>
+            {r.errors.map((v, i) => (
+              <p key={i} className="warn">
+                {v}
+              </p>
+            ))}
+            {r.examples.map((x, i) => (
+              <p key={i}>
+                {x.source} · {x.name} {x.code}{" "}
+                {Object.entries(x.previous || {})
+                  .map(([k, v]) => labels[k] + " " + (v ?? "؟") + " ← " + x[k])
+                  .join(" · ")}
+              </p>
+            ))}
+          </div>
+        </>
+      )}
+      {err && <p>{err}</p>}
+      <button
+        className="green"
+        disabled={dirty || busy || !r.count}
+        onClick={() => run(false)}
+      >
+        {busy
+          ? "جاري الحفظ والفهرسة…"
+          : r.restore
+            ? "تأكيد الاستبدال"
+            : "اعتماد الصفوف المقبولة فقط"}
+      </button>
+    </div>
+  );
+}

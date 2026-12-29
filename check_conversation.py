@@ -1,8 +1,8 @@
-"""Offline regressions for conversational routing, confirmations and audio rejection."""
-import sys,io,wave
+"""Offline regressions for conversational routing, confirmations and draft cancellation."""
+import sys
 sys.argv.append('--test')
 import server as s
-import speech
+
 s.put=lambda *a:None
 s.generate=lambda *args:dict(answer='أنا سامعك، كمل.')
 for i,name in enumerate(('فلتر زيت','فانوس خلفي','فلتر هواء'),1):
@@ -31,13 +31,4 @@ for text in ('زود اتنين من #1','بعت اتنين من #1','عامل �
     res=s.chat(dict(text='عامل ايه',token=key,context=[1]))
     assert not res.get('token') and key not in s.assistant.pending
     assert not s.chat(dict(text='اكد',token=key)).get('changed')
-for n in [1200,32000]:
-    out=io.BytesIO()
-    with wave.open(out,'wb') as f:
-        f.setparams((1,2,16000,0,'NONE','none'))
-        f.writeframes(bytes(n))
-    try:speech.prepare(out.getvalue())
-    except s.HTTPException as e:assert e.status_code==400
-    else:raise AssertionError('silence accepted')
-print('PASS mixed requests, stale confirmations, silence and short recordings')
-
+print('PASS routing and cancellation')
