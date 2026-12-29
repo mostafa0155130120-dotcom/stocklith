@@ -74,7 +74,7 @@ def parse(tsv):
                     if z in (x,y) or abs(q*p-amount)>.02:continue
                     # Locate the quantity by its own header. Bidirectional invoices
                     # can reverse the order of the price and total within a row.
-                    distance=abs(headers['qty']-x) if 'qty' in headers else abs(headers.get('cost',y)-y)
+                    distance=sum(abs(headers[k]-pos) for k,pos in [('qty',x),('cost',y),('total',z)] if k in headers)
                     # Preserve column adjacency even if the entire numeric group
                     # was mirrored by mixed Arabic and Latin typesetting.
                     if all(k in headers for k in ('qty','cost','total')):
@@ -90,18 +90,14 @@ def parse(tsv):
             positions=sorted(set((abs(headers.get('qty',x)-x),x) for x,n in numbers if n in (qty,price)))
             if 'qty' in headers and len(positions)>1 and positions[1][0]-distance>10:
                 headers['qty']=positions[0][1]
-            rows.append(dict(qty=qty,cost=price,total=total,located='qty' in headers,
+            rows.append(dict(qty=qty,cost=price,total=total,located='qty' in headers and 'cost' in headers and distance<10000,
                              top=min(w[1] for w in words),bottom=max(w[2] for w in words),
                              text=' '.join(w[3] for w in words)))
     return rows
 
 def scan(image):
-    with tempfile.TemporaryDirectory() as tmp:
-        path=Path(tmp)/'page.png'
-        image.save(path)
-        node=Path(__file__).resolve().parent/'runtime'/'node.exe'
-        raw=subprocess.check_output([node if node.exists() else 'node','ocr.cjs',str(path)],timeout=100,creationflags=subprocess.CREATE_NO_WINDOW)
-        return parse(raw.decode('utf8'))
+    from vision31 import recognize
+    return parse(recognize(image)['tsv'])
 
 def read(shop,photo):
     import orders

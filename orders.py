@@ -38,12 +38,22 @@ class Orders:
 
     def match(self,row):
         s=self.s
-        query=row.get('code') or row.get('name','')
-        choices=s.search(query,limit=8)['items'] if query else []
-        if row.get('code'):choices=[x for x in choices if x['code'].strip().casefold()==row['code'].strip().casefold()]
-        if not row.get('code') and not choices and row.get('name'):choices=s.search(row['name'],limit=6)['items']
-        return [dict(id=x['id'],rev=x['rev'],name=x['name'],code=x['code'],brand=x['brand'],
-                     qty=x['qty'],cost=x.get('cost'),price=x['price'],similar=x['similar']) for x in choices if all(not row.get(k) or not x.get(k) or s.norm(row[k])==s.norm(x[k]) for k in ('vehicle','model','origin','years','brand'))]
+        code=str(row.get('code') or '').strip()
+        name=str(row.get('name') or '').strip()
+        ent=s.brain.catalog.parse(name)
+        def compatible(x):
+            return s.brain.catalog.valid(x['id'],ent) and all(not row.get(k) or not x.get(k) or s.norm(row[k])==s.norm(x[k]) for k in ('vehicle','model','years','brand')) and (not row.get('origin') or s.v3.origin(row)==s.v3.origin(x))
+        exact=[s.parts[i] for i in s.brain.catalog.codes.get(s.brain.ckey(code),()) if not s.parts[i].get('archived') and compatible(s.parts[i])]
+        choices=exact
+        if not choices and name:
+            result=s.search(name,limit=10)
+            choices=[x for x in result['items']+result.get('suggestions',[]) if compatible(x)]
+        if code and not exact and len(code)>=4:
+            for near,score,_ in s.process.extract(s.brain.ckey(code),list(s.brain.catalog.codes),scorer=s.fuzz.ratio,limit=8,score_cutoff=75):
+                for i in s.brain.catalog.codes[near]:
+                    x=s.parts[i]
+                    if compatible(x) and not x.get('archived') and not any(y['id']==i for y in choices):choices.append(x)
+        return [dict(id=x['id'],rev=x['rev'],name=x['name'],code=x['code'],brand=x['brand'],qty=x['qty'],cost=x.get('cost'),price=x['price'],similar=bool(code and not exact or x.get('similar')),codeConflict=bool(code and not exact)) for x in choices[:10]]
 
     def prepare(self,b):
         s=self.s

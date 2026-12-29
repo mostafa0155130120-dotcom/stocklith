@@ -411,6 +411,7 @@ async def pages(req:Request):
     from starlette.concurrency import run_in_threadpool
     data=await req.body()
     require(len(data)<32000000,'ارفع ملف أصغر من ٣٢ ميجا')
+    if data[4:12] in (b'ftypheic',b'ftypheif',b'ftypmif1'):raise HTTPException(415,'الصورة HEIC، اختار JPEG أو وضع الأكثر توافقًا في الكاميرا.')
     try:return await run_in_threadpool(paper.render,data)
     except Exception:raise HTTPException(422,'راجع الملف. الحد ١٢ صفحة لكل ملف.')
 
@@ -445,13 +446,13 @@ def needs():
 @app.post('/api/invoice')
 def invoice(b:dict):
     require(len(b.get('photo',''))<12000000,'الصورة كبيرة')
-    try:
-        result=paper.read(sys.modules[__name__],b['photo'])
-    except Exception:
-        raise HTTPException(422,'الصورة مش واضحة أو القراءة اتقطعت. جرّب صورة أقرب أو أضف البنود يدوي.')
+    import vision31
+    result=vision31.extract(sys.modules[__name__],b['photo'],b.get('deep') is True)
+    match_start=time.perf_counter()
     with lock:
         for row in result['lines']:
             row['choices']=orders_api.match(row)
+            if row.get('code') and (not row['choices'] or row['choices'][0].get('codeConflict')):row['warning']=True;row['confidence']='الكود مختلف • راجع الاسم والكود'
             remembered=set()
             supplier=norm(result.get('supplier'))
             lookup=norm(row.get('code') or row.get('name'))
@@ -468,6 +469,7 @@ def invoice(b:dict):
                     if not row.get('code') or x['code'].casefold()==row['code'].casefold():
                         row['choices'].append(dict(x,remembered=True,lastCost=x.get('cost'),similar=True))
             row['choices'].sort(key=lambda c:not c.get('remembered'))
+        result['timing']['match']=round(time.perf_counter()-match_start,3)
         result['duplicate']=any(not e.get('reversed') and e.get('digest')==result['digest'] for e in logs.values())
     return result
 
