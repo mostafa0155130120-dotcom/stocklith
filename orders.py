@@ -84,6 +84,7 @@ class Orders:
                 s.require(type(unit) in (int,float) and 0<unit<1e10,'راجع سعر الوحدة')
                 total+=Decimal(str(unit))*n
                 change['unit']=unit
+            if kind=='توريد':change['supplierText']=s.norm(row.get('supplierText',''))[:160]
             changes.append(change)
         try:
             declared=Decimal(str(b.get('declared') or 0))
@@ -153,6 +154,8 @@ class Orders:
 
 def compound(s,b):
     text=s.norm(b['text'])
+    text=re.sub(r'^(?:الزبون |الراجل |العميل )?(?:خد|اخد|اشتري مني|خد مني) ','بعت ',text)
+    text=re.sub(r' و(?:رجع|رجعلي|رد) (?=\S)',' وزود ',text)
     if not re.match(r'^(بعت|بيع|نقص|زود|خصم|استلمت|ارفع|زودلي) ',text):return
     chunks=re.split(r' +و *(?=بعت|بيع|زود|نقص|خصم|استلمت|ارفع|واحد|اتنين|تلات|\d)',text)
     if len(chunks)<2 and 'سعر' not in text:return
@@ -165,6 +168,7 @@ def compound(s,b):
         if words[0] in ('زود','استلمت','زودلي'):last='زيادة'
         op='سعر' if 'سعر' in chunk else last
         qty=next((s.assistant_local.WORDS.get(w) or int(w) for w in words if w in s.assistant_local.WORDS or w.isdigit()),None)
+        if not qty and chunk.startswith('زود ') and 'رجع' in b['text']:qty=1
         if not qty:return s.assistant.record(b['text'],'اكتب العدد أو قيمة الزيادة لكل بند.')
         terms=[w for w in words if w not in s.assistant_local.WORDS and not w.isdigit() and w not in 'بعت بيع نقص زود خصم استلمت زودلي سعر ارفع جنيه من'.split()]
         country=next((w for w in terms if w in ('ياباني','كوري','صيني','تايواني','الياباني','الكوري','الصيني','التايواني')),None)

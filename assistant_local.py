@@ -139,6 +139,8 @@ class Assistant:
         if response:
             if proposal:response+='\nلغيت طلب التعديل المعلّق، مفيش حاجة اتغيرت.'
             return self.record(msg,response,ids=ids,op='دردشة')
+        if ctx and q in ('قول','قوللي','قولي','قول الاسعار','الاسعار','الاسعار ايه','اقراهم','اسعارهم ايه'):
+            return self.record(msg,'، '.join(f"{x['name'][:40]} {x.get('brand','')} {money(x['price'])}، {stock(x)}" for x in ctx[:5]),ctx)
         if q in ('موضوع جديد','نبدا من جديد','انسي اللي فات'):
             return self.record(msg,'تمام، نبدأ من جديد.',op='دردشة')
         if q in ('ايوه','ايوا','اكد','تمام','نفذ','اه','ماشي','اكد العمليه','ايوه اكد','اوك','موافق'):
@@ -350,6 +352,9 @@ Return JSON. op بحث for stock questions, خصم sold units, زيادة delive
             else:
                 in_stock=[x for x in items if x['qty']]
                 reply=f"من الاختيارات دي، فيه {len(in_stock)} متاح." if in_stock else "الاختيارات دي خلصت أو رصيدها محتاج مراجعة."
+                details=['، '.join([x.get('brand') or x.get('origin') or 'النوع '+str(j+1),money(x['price']),stock(x)]) for j,x in enumerate(items[:3])]
+                reply+='\\n'+'\\n'.join(details)
+                if len(items)>3:reply+='\\nباقي الأنواع في الكروت تحت.'
                 reply+=' ممكن تقول «قارن بينهم» أو «التاني بكام؟».'
         return self.record(msg,reply,items[:6],ai=ai)
 

@@ -18,3 +18,10 @@ web/app.js*
 testdata/
 *.exe
 *.pdf
+
+issuer.pub
+license.json
+private-issuer/
+*.crt
+Licenses/
+*.zip

@@ -63,7 +63,14 @@ def classify(x):
     x.update(cat=cat,sub=sub)
 import catalogue, retrieval, mobile, assistant_local
 import tempfile, wave
-pairing=mobile.Pairing()
+import offline,asyncio
+from fastapi import WebSocket
+from contextvars import ContextVar
+access=ContextVar('access',default='manager')
+pairing=mobile.Pairing(home)
+license_info=offline.entitlement(home)
+ram=offline.capacity()
+
 semantic=None
 def make(x,position=None):
     classify(x)
@@ -128,8 +135,11 @@ def init():
                 put('part',x)
         rebuild()
         (home/'classification-v2').touch()
-    semantic=retrieval.Index()
-    semantic.rebuild(parts,home/'embeddings.npz')
+    try:
+        semantic=retrieval.Index()
+        semantic.rebuild(parts,home/'embeddings.npz')
+    except Exception:
+        semantic=None
     backup=home/('backup-'+str(datetime.date.today())+'.gz')
     if not backup.exists():backup.write_bytes(snapshot())
 def snapshot():return gzip.compress(pack({k:list(t.values()) for k,t in state.items() if k!='config'}).encode())
@@ -212,8 +222,15 @@ app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
 sessions=set()
 @app.middleware('http')
 async def auth(req,call):
-    if req.scope['server'][1]!=port:return await pairing.handle(req,call)
+    local=req.scope['server'][1]==port
+    if not local:
+        if not license_info['active']:return JSONResponse({'detail':'محتاج تفعيل'},403)
+        access.set(pairing.role_for(req) or 'viewer')
+        return await pairing.handle(req,call)
+    access.set('manager')
     if req.headers.get('host')!=url[7:] or req.method=='POST' and req.headers.get('origin')!=url:return Response(status_code=403)
+    if req.url.path in ('/api/license','/api/activate'):return await call(req)
+    if not license_info['active'] and req.url.path.startswith('/api/'):return JSONResponse({'detail':'محتاج تفعيل'},403)
     if config and req.url.path.startswith('/api/') and req.url.path!='/api/login' and req.cookies.get('key') not in sessions:
         return JSONResponse({'detail':'اكتب كلمة المرور'},401)
     return await call(req)
@@ -244,12 +261,23 @@ def info():
         facets={k:sorted({x[k] for x in parts.values() if x.get(k)}) for k in ['cat','origin','vehicle','brand']}
         facets['cat']=sorted(set(facets['cat'])|groups.keys())
         facets['subs']={c:sorted({x['sub'] for x in parts.values() if x['cat']==c}) for c in facets['cat']}
-        return dict(**facets,embeddings=len(semantic.ids),locked=bool(config),history=list(logs.values())[-120:][::-1],chats=list(chats.values())[-25:],ai=model_ready(),counts={c:sum(x['cat']==c and not x.get('archived') for x in parts.values()) for c in facets['cat']})
+        admin=access.get()=='manager'
+        return dict(**facets,role=access.get(),shop=offline.profile(home),ram=ram,licenseKind=license_info.get('kind',''),embeddings=len(parts),semanticReady=semantic is not None,locked=bool(config),history=list(logs.values())[-120:][::-1] if admin else [],chats=list(chats.values())[-25:] if admin else [],ai=model_ready(),counts={c:sum(x['cat']==c and not x.get('archived') for x in parts.values()) for c in facets['cat']})
 @app.post('/api/search')
 def lookup(b:dict):
-    with lock:return search(b.get('q',''),b,b.get('limit',25),b.get('offset',0))
+    with lock:
+        result=search(b.get('q',''),b,b.get('limit',25),b.get('offset',0))
+        if access.get()!='manager':
+            result['items']=[public_part(x) for x in result['items']]
+        return result
+
+def public_part(x):
+    return {k:v for k,v in x.items() if k not in ('cost','note','original','source','lastCost','supplier')}
 @app.post('/api/change')
 def change(b:dict):
+    if access.get()!='manager':
+        require(access.get()=='seller' and b.get('op')=='خصم','العملية دي للمدير')
+        b={k:b[k] for k in ('op','id','rev','n') if k in b}
     with lock:
         with db.transaction():
             e=write_change(b)
@@ -257,21 +285,24 @@ def change(b:dict):
         parts[x['id']]=x
         logs[e['id']]=e
         index(x)
-        semantic.update(x)
-        return e
+        if semantic:semantic.update(x)
+        return e if access.get()=='manager' else dict(id=e['id'],op=e['op'],after=public_part(e['after']))
 
 def write_change(b,event_id=None):
     op=b['op']
     old=parts.get(b.get('id'))
     require(old or op=='إضافة','اختار الصنف')
     if old:require(old['rev']==b.get('rev'),'البيانات اتغيرت، افتح الصنف من جديد')
-    x=dict(old) if old else dict(id=max(parts)+1,rev=0,source='يدوي')
+    x=dict(old) if old else dict(id=max(parts,default=0)+1,rev=0,source='يدوي')
     if op=='تراجع' and not event_id:require(not logs[b['event']].get('group'),'ارجع العملية المجمعة بالكامل من السجل')
     if old and old.get('archived'):require(op in ('أرشفة','تراجع','مفضلة'),'الصنف مؤرشف')
     if op in ('تعديل','إضافة'):
         for k in 'name code cat sub brand alias origin vehicle qty price note place photo'.split():x[k]=b['item'].get(k,'')
         require(x['name'].strip() and x['cat'].strip(),'الاسم والقسم مطلوبين')
         if old and (old['cat']!=x['cat'] or old['sub']!=x['sub'] or old['name']!=x['name']):x['method']='يدوي'
+        if op=='إضافة':
+            identity=lambda item:tuple(norm(item.get(k,'')) for k in ('name','code','brand'))
+            require(not any(identity(item)==identity(x) and not item.get('archived') for item in parts.values()),'الصنف بنفس الاسم والكود والنوع موجود بالفعل')
         if 'minimum' in b['item']:
             x['minimum']=int(b['item']['minimum'] or 0)
             require(0<=x['minimum']<100000,'راجع حد التنبيه')
@@ -331,7 +362,7 @@ async def upload(mode:str,req:Request):
     if mode=='restore':
         try:
             payload=json.loads(gzip.decompress(raw))
-            require(payload['part'] and all('rev' in x and 'id' in x and 'name' in x for x in payload['part']),'نسخة غير صالحة')
+            require(isinstance(payload['part'],list) and all('rev' in x and 'id' in x and 'name' in x for x in payload['part']),'نسخة غير صالحة')
             with lock,db.transaction():
                 (home/f'previous-{time.time_ns()}.gz').write_bytes(snapshot())
                 for k in ('part','log','chat','bill'):
@@ -353,21 +384,33 @@ async def upload(mode:str,req:Request):
     for sheet in book:
         rows=sheet.values
         first=next(rows,())
-        standard=list(first[:5])==['الصنف','الكود','النوع','السعر','الرصيد']
+        aliases=['الصنف|اسم القطعة|اسم الصنف|القطعة|الوصف|name|item|description','الكود|كود|رقم القطعة|sku|code|part number','النوع|الماركة|brand|type','السعر|سعر البيع|سعر|price|sale price','الرصيد|الكمية|العدد|كمية|qty|quantity|stock','القسم|category','الفرعي|subcategory','المنشأ|origin','العربية|vehicle','المسميات|alias','المكان|الرف|place','الملاحظات|note']
+        names=[norm(v) for v in first]
+        def column(group):
+            return next((names.index(norm(v)) for v in group.split('|') if norm(v) in names),None)
+        order=[column(group) for group in aliases]
+        standard=order[0] is not None and any(i is not None for i in order[1:5])
         header=list(next(rows,())) if not standard else []
         a=header[:1]==['اجمالي السعر']
         require(standard or a or header[:1]==['T'],'استخدم تنسيق الملف الأصلي أو تصدير البرنامج')
         if not standard:next(rows,None)
         for line,row in enumerate(rows,2 if standard else 4):
+            if standard:row=[row[i] if i is not None and i<len(row) else None for i in order]
             cells=list(row)+[None]*13
             def text(i):return str(cells[i] if cells[i]!=None else '').strip()
             def num(i):
                 v=cells[i]
+                if isinstance(v,str):
+                    v=v.strip().translate(str.maketrans('٠١٢٣٤٥٦٧٨٩٫','0123456789.'))
+                    if re.fullmatch(r'(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?',v):
+                        v=float(v.replace(',',''))
+                    else:return None
                 return v if type(v) in (float,int) and v>=0 else None
             j=0 if standard else 4 if a else 3
             name=text(j)
             if not name or norm(name) in ('الاجمالي','الصنف'):continue
             qty=num(4 if standard else j-1)
+            if qty is not None and not float(qty).is_integer():qty=None
             warehouse=num(2) if a else 0
             price=num(3 if standard else j+2)
             x=make(dict(name=name,code=text(j+1),brand=text(2 if standard else j+3),price=price,qty=qty,store=warehouse,source=f'{sheet.title}/{line}',review='' if price and qty!=None and warehouse!=None else 'راجع السعر والرصيد'))
@@ -388,11 +431,12 @@ def commit(b:dict):
         require(n==len(parts),'راجع الملف من جديد')
         (home/f'import-{time.time_ns()}.gz').write_bytes(snapshot())
         with db.cursor().copy('COPY records FROM STDIN') as cp:
-            for i,x in enumerate(new,max(parts)+1):cp.write_row(('part',i,pack(dict(x,id=i))))
+            for i,x in enumerate(new,max(parts,default=0)+1):cp.write_row(('part',i,pack(dict(x,id=i))))
         reload()
         return True
 
-ollama='http://127.0.0.1:11434/api/'
+engine_port=11487 if (offline.engine/'ollama.exe').exists() else 11434
+ollama=f'http://127.0.0.1:{engine_port}/api/'
 model='qwen3.5:4b'
 def model_ready():
     try:return model in urllib.request.urlopen(ollama+'tags',timeout=1).read().decode()
@@ -454,8 +498,17 @@ def invoice(b:dict):
     with lock:
         for row in result['lines']:
             row['choices']=orders_api.match(row)
+            remembered=set()
+            supplier=norm(result.get('supplier'))
+            lookup=norm(row.get('code') or row.get('name'))
+            if supplier and lookup:
+                for bill in bills.values():
+                    if not bill.get('reversed') and norm(bill.get('supplier'))==supplier:
+                        remembered.update(l['id'] for l in bill['lines'] if l.get('supplierText')==lookup)
             for choice in row['choices']:
+                choice['remembered']=choice['id'] in remembered
                 choice['lastCost']=parts[choice['id']].get('cost')
+            row['choices'].sort(key=lambda c:not c.get('remembered'))
         result['duplicate']=any(not e.get('reversed') and e.get('digest')==result['digest'] for e in logs.values())
     return result
 
@@ -486,12 +539,13 @@ def related(b:dict):
         elif x['name'] and family(x)==family(y):reason='نفس الاسم'
         else:continue
         result.append(dict(y,reason=reason))
+    if access.get()!='manager':result=[public_part(y) for y in result]
     return sorted(result,key=lambda v:v['reason'])[:40]
 
 @app.post('/api/visual')
 def visual(b:dict):
     import visual_search
-    return visual_search.match(b['photo'],list(parts.values()))
+    return visual_search.match(b['photo'],[public_part(x) for x in list(parts.values())])
 
 assistant=assistant_local.Assistant(sys.modules[__name__])
 
@@ -502,7 +556,8 @@ def chat(b:dict):
 
 @app.post('/api/mobile')
 def mobile_mode(b:dict):
-    if b.get('start'):return pairing.start(app,port==18643)
+    if b.get('revoke'):return pairing.revoke(b['revoke'])
+    if b.get('start'):return pairing.start(app,port==18643,b)
     pairing.stop()
     return True
 
@@ -525,6 +580,59 @@ def transcribe(raw):
 def pair_status():
     return pairing.status()
 
+@app.get('/api/license')
+def license_status():
+    return license_info
+@app.post('/api/activate')
+def activate(b:dict):
+    global license_info
+    license_info=offline.entitlement(home,b)
+    return license_info
+@app.post('/api/shop')
+def shop_config(b:dict):
+    return offline.set_profile(home,b)
+@app.post('/api/speak')
+def speak(b:dict):
+    return Response(offline.speak(b.get('text',''),home),media_type='audio/wav',headers={'Cache-Control':'no-store'})
+@app.post('/api/handoff')
+def handoff(b:dict):
+    import base64
+    raw=base64.b64decode(b['photo'].split(',')[-1],validate=True)
+    require(len(raw)<6000000,'الصورة كبيرة')
+    with pairing.lock:
+        pairing.latest=paper.render(raw)[0]
+        pairing.counter+=1
+    return True
+@app.get('/api/inbox')
+def inbox():
+    with pairing.lock:
+        return dict(photo=pairing.latest,counter=pairing.counter)
+@app.websocket('/live')
+async def live(ws:WebSocket):
+    local=ws.scope['server'][1]==port
+    def allowed():
+        origin=url if local else pairing.origin
+        return (license_info['active'] and ws.headers.get('origin')==origin and
+                ws.headers.get('host')==origin.split('://')[-1] and
+                ((not config or ws.cookies.get('key') in sessions) if local else bool(pairing.role_for(ws))))
+    if not allowed():
+        await ws.close(code=1008)
+        return
+    await ws.accept()
+    prev=None
+    try:
+        while allowed():
+            value=[len(parts),max(logs,default=0),pairing.counter if local else 0]
+            if value!=prev:
+                await ws.send_json(value)
+                prev=value
+            try:
+                incoming=await asyncio.wait_for(ws.receive(),timeout=.65)
+                if incoming['type']=='websocket.disconnect':return
+            except asyncio.TimeoutError:pass
+        await ws.close(code=1008)
+    except (OSError,RuntimeError):pass
+
 app.mount('/',StaticFiles(directory='web',html=True))
 if __name__=='__main__':
     try:
@@ -533,14 +641,20 @@ if __name__=='__main__':
             sys.exit()
     except OSError:pass
     init()
+    child=None
+    if not model_ready() and engine_port==11487:
+        child=offline.launch(home,engine_port)
     if '--test' not in sys.argv and '--quiet' not in sys.argv:
-        if not model_ready():
+        if engine_port==11434 and not model_ready():
             exe=Path(os.environ['LOCALAPPDATA'])/'Programs/Ollama/ollama.exe'
             if exe.exists():subprocess.Popen([exe,'serve'],creationflags=subprocess.CREATE_NO_WINDOW)
         threading.Timer(1.3,lambda:webbrowser.open(url)).start()
     def periodic_backup():
         while True:
-            time.sleep(3600)
+            time.sleep(60)
+            license_info.update(offline.entitlement(home))
+            if not license_info['active'] and pairing.server:pairing.stop()
+            if time.localtime().tm_min!=0:continue
             try:
                 with lock:raw=snapshot()
                 dest=home/('backup-'+str(datetime.date.today())+'.gz')
@@ -549,5 +663,7 @@ if __name__=='__main__':
                 tmp.replace(dest)
             except OSError:continue
     threading.Thread(target=periodic_backup,daemon=True).start()
-    uvicorn.run(app,host='127.0.0.1',port=port,access_log=False)
+    try:uvicorn.run(app,host='127.0.0.1',port=port,access_log=False)
+    finally:
+        if child:child.terminate()
 

@@ -114,7 +114,62 @@ function photo(file, cb) {
 function App() {
   const [order, O] = useState({ kind: "توريد", rows: [] }),
     [related, Y] = useState([]),
-    [speak, VV] = useState(false);
+    [speak, VV] = useState(localStorage.malekSpeak === "1");
+  const [rate, setRate] = useState(Number(localStorage.rate || 1)),
+    [talking, talk] = useState(false),
+    [hands, handsMode] = useState(false),
+    [wake, wakeMode] = useState(false);
+  const [entitlement, license] = useState(null),
+    [live, connected] = useState(false),
+    [inbox, setInbox] = useState(""),
+    [phoneRole, role] = useState("viewer"),
+    [remember, trust] = useState(false);
+  const loop = useRef(false),
+    source = useRef(null),
+    sound = useRef(null),
+    runId = useRef(0),
+    startListening = useRef(),
+    askRef = useRef(),
+    lastPhoto = useRef(0);
+  startListening.current = voice;
+  askRef.current = ask;
+  function resumeLoop() {
+    setTimeout(() => {
+      if (
+        loop.current &&
+        currentTab.current === 2 &&
+        !source.current &&
+        recorder.current?.state !== "recording"
+      )
+        startListening.current();
+    }, 480);
+  }
+  function unlockAudio() {
+    try {
+      sound.current ||= new AudioContext();
+      sound.current.resume();
+    } catch {}
+  }
+  function mute() {
+    ++runId.current;
+    if (source.current) {
+      source.current.onended = null;
+      source.current.stop();
+      source.current = null;
+    }
+    talk(false);
+  }
+  function finishVoice() {
+    loop.current = false;
+    handsMode(false);
+    mute();
+    if (recorder.current?.state === "recording") {
+      recorder.current.ondataavailable = null;
+      recorder.current.discard = true;
+      recorder.current.stop();
+    }
+  }
+
   const [savedOrder, arrange] = useState(
     JSON.parse(localStorage.categories || "[]"),
   );
@@ -141,7 +196,7 @@ function App() {
     currentTab = useRef(),
     draft = useRef("");
   useEffect(() => {
-    if (!link) return;
+    if (mobile) return;
     let active = true;
     async function check() {
       try {
@@ -199,7 +254,7 @@ function App() {
     return () => window.removeEventListener("keydown", shortcuts);
   }, []);
   useEffect(() => {
-    if (!info || locked) return;
+    if (!info || locked || live) return;
     const timer = setInterval(async () => {
       try {
         const [n, m] = await api("version");
@@ -208,6 +263,53 @@ function App() {
       } catch {}
     }, 4500);
     return () => clearInterval(timer);
+  }, [info, locked, live]);
+  useEffect(() => {
+    if (!info || locked) return;
+    let ended = false,
+      socket,
+      timer;
+    function connect() {
+      socket = new WebSocket(
+        (location.protocol === "https:" ? "wss://" : "ws://") +
+          location.host +
+          "/live",
+      );
+      socket.onopen = () => connected(true);
+      socket.onmessage = async (e) => {
+        const [n, v, count] = JSON.parse(e.data);
+        if (v !== (info.history[0]?.id || 0) || n !== info.embeddings) {
+          if (info.role === "manager") refresh();
+          else if (socket.received) refresh();
+        }
+        socket.received = true;
+        if (!mobile && count > lastPhoto.current) {
+          lastPhoto.current = count;
+          try {
+            const box = await api("inbox");
+            setInbox(box.photo || "");
+          } catch {}
+        }
+      };
+      socket.onclose = (event) => {
+        if (!ended && mobile && event.code === 1008) {
+          I(null);
+          M([]);
+          R({ items: [] });
+          notify("الربط اتقفل. امسح كود جديد");
+          return;
+        }
+        if (ended) return;
+        connected(false);
+        timer = setTimeout(connect, 2800);
+      };
+    }
+    connect();
+    return () => {
+      ended = true;
+      clearTimeout(timer);
+      socket.close();
+    };
   }, [info, locked]);
   function notify(text) {
     N(text);
@@ -221,6 +323,8 @@ function App() {
       let i = await api("info");
       if (version !== refreshSeq.current) return;
       I(i);
+      document.title = i.shop.name;
+      document.documentElement.style.setProperty("--shop", i.shop.color);
       K(false);
       if (first) {
         M(i.chats);
@@ -233,6 +337,11 @@ function App() {
   }
   useEffect(() => {
     async function start() {
+      if (!mobile) {
+        const state = await api("license");
+        license(state);
+        if (!state.active) return;
+      }
       const ticket = location.hash.split("#pair=")[1];
       if (ticket) {
         history.replaceState(null, "", "/");
@@ -285,7 +394,7 @@ function App() {
     S(true);
     try {
       let e = await api("change", { id: x?.id, rev: x?.rev, op, ...data });
-      UE(e);
+      if (info.role === "manager") UE(e);
       D(null);
       notify(
         "تم " + op + " • " + e.after.name + " • الرصيد " + (e.after.qty ?? "؟"),
@@ -319,6 +428,7 @@ function App() {
   }
   useEffect(() => {
     currentTab.current = tab;
+    if (tab !== 2) finishVoice();
     if (tab !== 2 && recorder.current?.state === "recording")
       recorder.current.stop();
   }, [tab]);
@@ -341,7 +451,11 @@ function App() {
       approval.current = m.token || null;
       if (m.changed) await refresh();
       if (m.batch) quick("أوامر", m.batch);
-      if (speak) read(m.answer);
+      if (currentTab.current === 2 && (speak || loop.current))
+        read(
+          m.answer +
+            (m.token && loop.current ? " قول أكّد العملية، أو إلغاء." : ""),
+        );
       context.current = m.ids;
       M((prev) => [...prev.slice(0, -1), m]);
       if (m.op === "إضافة") D({ edit: m.draft });
@@ -351,13 +465,41 @@ function App() {
       B(false);
     }
   }
-  function read(text) {
-    const voice = new SpeechSynthesisUtterance(text);
-    voice.lang = "ar-EG";
-    voice.voice =
-      speechSynthesis.getVoices().find((v) => v.lang === "ar-EG") || null;
-    speechSynthesis.cancel();
-    speechSynthesis.speak(voice);
+  async function read(text) {
+    mute();
+    unlockAudio();
+    const id = runId.current;
+    talk(true);
+    try {
+      const r = await fetch("/api/speak", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      if (!r.ok) throw Error((await r.json()).detail);
+      const ac = sound.current;
+      const buffer = await ac.decodeAudioData(await r.arrayBuffer());
+      if (id !== runId.current) return;
+      if (ac.state !== "running") throw Error("اضغط اسمع الرد لتفعيل السماعة");
+      const node = ac.createBufferSource();
+      node.buffer = buffer;
+      node.playbackRate.value = rate;
+      node.connect(ac.destination);
+      node.onended = () => {
+        if (id === runId.current) {
+          source.current = null;
+          talk(false);
+          resumeLoop();
+        }
+      };
+      source.current = node;
+      node.start();
+    } catch (err) {
+      if (id === runId.current) {
+        finishVoice();
+        notify(err.message);
+      }
+    }
   }
   function choose(x, m) {
     if (m.op === "اسم") {
@@ -420,10 +562,42 @@ function App() {
         new File([buffer], "audio.wav", { type: "audio/wav" }),
       );
       if (currentTab.current !== 2) return;
+      if (loop.current) {
+        const spoken = result.text.replace(/[،.؟!]/g, "").trim();
+        const key = spoken
+          .replace(/[إأآ]/g, "ا")
+          .replace(/ّ/g, "")
+          .replace(/ة/g, "ه");
+        if (wake && !approval.current && !/^يا ?(?:ال)?ملك/.test(key)) {
+          notify("ابدأ كلامك ب يا ملك");
+          resumeLoop();
+          return;
+        }
+        if (
+          approval.current &&
+          /^(ايوه|ايوا|اكد|تمام|ماشي|موافق|اه|نفذ|اوك)$/.test(key)
+        ) {
+          read("عشان أغير الرصيد، قول أكّد العملية أو إلغاء");
+          return;
+        }
+        if (
+          approval.current &&
+          !/^(اكد العمليه|الغاء|الغي|لا|بلاش|قصدي .+|لا .+)$/.test(key)
+        ) {
+          read("قول أكّد العملية، أو إلغاء");
+          return;
+        }
+        setTimeout(() => {
+          if (loop.current)
+            askRef.current(key === "اكد العمليه" ? "أكد" : spoken);
+        }, 160);
+        return;
+      }
       dictate(result);
       if (!draft.current.trim()) L(result.text);
       notify("راجع الكلام قبل الإرسال");
     } catch (err) {
+      finishVoice();
       notify(err.message || "مسمعتش كويس، جرب تاني");
     } finally {
       decoder.close();
@@ -438,7 +612,7 @@ function App() {
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
       return voiceFile.current.click();
     try {
-      window.speechSynthesis?.cancel();
+      mute();
       let stream;
       const options = {
         channelCount: 1,
@@ -470,9 +644,26 @@ function App() {
         const ac = new AudioContext(),
           analyser = ac.createAnalyser();
         ac.createMediaStreamSource(stream).connect(analyser);
+        let voiced = 0,
+          last = 0;
         const frame = new Float32Array(analyser.fftSize);
         meter.current = setInterval(() => {
           analyser.getFloatTimeDomainData(frame);
+          if (loop.current) {
+            const rms = Math.sqrt(
+              frame.reduce((sum, v) => sum + v * v, 0) / frame.length,
+            );
+            if (rms > 0.016) {
+              voiced++;
+              last = performance.now();
+            }
+            if (
+              voiced >= 3 &&
+              performance.now() - last > 1150 &&
+              rec.state === "recording"
+            )
+              rec.stop();
+          }
           setLevel(
             Math.min(
               100,
@@ -494,6 +685,7 @@ function App() {
           setLevel(0);
           setRecording(false);
           if (currentTab.current !== 2) return;
+          if (rec.discard) return;
           const blob = new Blob(chunks, { type: rec.mimeType });
           await decodeSpeech(blob);
         };
@@ -513,14 +705,20 @@ function App() {
         throw e;
       }
     } catch {
+      finishVoice();
       notify("فعّل إذن الميكروفون من المتصفح");
     }
   }
-  async function pair(renew = false) {
+  async function pair(renew = false, add = false) {
     if (pairing) return;
     pairBusy(true);
     try {
-      const data = await api("mobile", { start: renew || !link });
+      const data = await api("mobile", {
+        start: add || renew || !link,
+        role: phoneRole,
+        remember,
+        renew,
+      });
       setStatus(null);
       setLink(data.link || "");
     } catch (e) {
@@ -581,6 +779,35 @@ function App() {
       <button className="green">{locked ? "دخول" : "حفظ كلمة المرور"}</button>
     </form>
   );
+  if (entitlement && !entitlement.active)
+    return (
+      <div className="center">
+        <div className="panel stack">
+          <h2>تفعيل ملك</h2>
+          <p>كود الجهاز</p>
+          <code>{entitlement.machine}</code>
+          <label>
+            اختار ملف الرخصة
+            <input
+              type="file"
+              accept=".json"
+              onChange={async (e) => {
+                try {
+                  await api(
+                    "activate",
+                    JSON.parse(await e.target.files[0].text()),
+                  );
+                  location.reload();
+                } catch (err) {
+                  notify(err.message);
+                }
+              }}
+            />
+          </label>
+          {notice}
+        </div>
+      </div>
+    );
   if (locked) return <div className="center">{password}</div>;
   if (!info)
     return (
@@ -621,7 +848,7 @@ function App() {
         <div className="flex adjust">
           <button
             aria-label="زيادة واحدة"
-            disabled={saving || x.qty == null}
+            disabled={info.role !== "manager" || saving || x.qty == null}
             onClick={() => save(x, "زيادة", { n: 1 })}
           >
             <Plus />
@@ -629,7 +856,7 @@ function App() {
           <b>{x.qty ?? "؟"}</b>
           <button
             aria-label="خصم واحدة"
-            disabled={saving || !x.qty}
+            disabled={info.role === "viewer" || saving || !x.qty}
             onClick={() => save(x, "خصم", { n: 1 })}
           >
             <Minus />
@@ -637,6 +864,7 @@ function App() {
         </div>
         <button
           aria-label="مفضلة"
+          disabled={info.role !== "manager"}
           className="plain"
           onClick={() => save(x, "مفضلة")}
         >
@@ -889,62 +1117,82 @@ function App() {
             ))}
           </details>
         )}
-        <button onClick={() => quick("بيع", [{ item: x, qty: 1 }])}>
-          <ShoppingCart />
-          بيع سريع
-        </button>
-        <div className="flex wrap">
-          {["زيادة", "خصم", "سعر"].map((o) => (
-            <button
-              key={o}
-              className="green"
-              onClick={() => D({ change: x, op: o })}
-            >
-              {o}
+        {info.role === "seller" && (
+          <button onClick={() => D({ change: x, op: "خصم" })}>خصم كمية</button>
+        )}
+        {info.role === "manager" && (
+          <>
+            <details className="labelPreview">
+              <summary>طباعة كود القطعة</summary>
+              <div className="printPart">
+                <b>{info.shop.name}</b>
+                <QRCodeSVG value={"#" + x.id} size={180} marginSize={4} />
+                <span>
+                  {name(x)} • #{x.id}
+                </span>
+              </div>
+              <button onClick={() => window.print()}>طباعة الملصق</button>
+            </details>
+            <button onClick={() => quick("بيع", [{ item: x, qty: 1 }])}>
+              <ShoppingCart />
+              بيع سريع
             </button>
-          ))}
-          <button onClick={() => D({ edit: x })}>
-            <SquarePen />
-            تعديل
-          </button>
-          <button
-            onClick={() =>
-              D({
-                edit: {
-                  name: x.name,
-                  cat: x.cat,
-                  sub: x.sub,
-                  vehicle: x.vehicle,
-                },
-              })
-            }
-          >
-            <Copy />
-            نوع جديد
-          </button>
-          <button
-            onClick={() =>
-              go(1, { q: x.name.split(" ").slice(0, 3).join(" ") })
-            }
-          >
-            الأنواع المشابهة
-          </button>
-          <button
-            onClick={() => {
-              context.current = [x.id];
-              go(2);
-              L("");
-            }}
-          >
-            اسأل المَلِك
-          </button>
-          <button
-            onClick={() => confirm("تأكيد تغيير الأرشفة؟") && save(x, "أرشفة")}
-          >
-            <Archive />
-            {x.archived ? "استرجاع" : "أرشفة"}
-          </button>
-        </div>
+            <div className="flex wrap">
+              {["زيادة", "خصم", "سعر"].map((o) => (
+                <button
+                  key={o}
+                  className="green"
+                  onClick={() => D({ change: x, op: o })}
+                >
+                  {o}
+                </button>
+              ))}
+              <button onClick={() => D({ edit: x })}>
+                <SquarePen />
+                تعديل
+              </button>
+              <button
+                onClick={() =>
+                  D({
+                    edit: {
+                      name: x.name,
+                      cat: x.cat,
+                      sub: x.sub,
+                      vehicle: x.vehicle,
+                    },
+                  })
+                }
+              >
+                <Copy />
+                نوع جديد
+              </button>
+              <button
+                onClick={() =>
+                  go(1, { q: x.name.split(" ").slice(0, 3).join(" ") })
+                }
+              >
+                الأنواع المشابهة
+              </button>
+              <button
+                onClick={() => {
+                  context.current = [x.id];
+                  go(2);
+                  L("");
+                }}
+              >
+                اسأل المَلِك
+              </button>
+              <button
+                onClick={() =>
+                  confirm("تأكيد تغيير الأرشفة؟") && save(x, "أرشفة")
+                }
+              >
+                <Archive />
+                {x.archived ? "استرجاع" : "أرشفة"}
+              </button>
+            </div>
+          </>
+        )}
       </div>
     );
   }
@@ -968,11 +1216,21 @@ function App() {
       <aside>
         <div className="logo">
           <Crown />
-          <b>ملك الياباني</b>
+          {info.shop.logo && (
+            <img
+              style={{ width: 46, height: 46, borderRadius: 12 }}
+              src={info.shop.logo}
+            />
+          )}
+          <b>{info.shop.name}</b>
         </div>
         <nav>
           {tabs.map((t, i) => {
-            if (mobile && i === 5) return null;
+            if (
+              mobile &&
+              (i === 5 || (info.role !== "manager" && ![0, 1, 3].includes(i)))
+            )
+              return null;
             const Icon = icons[i];
             return (
               <button
@@ -991,13 +1249,16 @@ function App() {
         </small>
       </aside>
       <main className={"view" + tab}>
-        {tab !== 2 && (
+        {tab !== 2 && info.role === "manager" && (
           <button className="king" onClick={() => go(2)}>
             <Crown /> اسأل المَلِك
           </button>
         )}
         <header className="flex">
           <h1>{tabs[tab]}</h1>
+          <small className="net">
+            {live ? "● متصل محليًا" : "بنعيد الاتصال…"}
+          </small>
           <div className="flex">
             <button title="الوضع الليلي" onClick={() => theme("darkMode")}>
               <SunMoon />
@@ -1007,6 +1268,8 @@ function App() {
             </button>
           </div>
           <button
+            hidden={info.role !== "manager"}
+            style={info.role !== "manager" ? { display: "none" } : {}}
             className="green"
             onClick={() => D({ edit: { cat: filters.cat, sub: filters.sub } })}
           >
@@ -1014,6 +1277,35 @@ function App() {
             إضافة قطعة
           </button>
         </header>
+        {inbox && (
+          <div className="panel transfer">
+            <img src={inbox} />
+            <a href={inbox} download="mobile.jpg">
+              حفظ صورة الموبايل
+            </a>
+            <button onClick={() => setInbox("")}>إغلاق</button>
+          </div>
+        )}
+        {mobile && info.role === "manager" && tab === 0 && (
+          <label className="panel stack">
+            إرسال صورة للكمبيوتر
+            <input
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={(e) =>
+                photo(e.target.files[0], async (pic) => {
+                  try {
+                    await api("handoff", { photo: pic });
+                    notify("وصلت للكمبيوتر");
+                  } catch (err) {
+                    notify(err.message);
+                  }
+                })
+              }
+            />
+          </label>
+        )}
         {tab === 3 && !mobile && (
           <div className="heading">
             <h2>طلبية المورد</h2>
@@ -1043,14 +1335,18 @@ function App() {
                     ربط الموبايل
                   </button>
                 )}
-                <button onClick={() => quick()}>
-                  <Receipt />
-                  تصوير فاتورة
-                </button>
-                <button onClick={() => quick("بيع")}>
-                  <ShoppingCart />
-                  بيع سريع
-                </button>
+                {info.role === "manager" && (
+                  <>
+                    <button onClick={() => quick()}>
+                      <Receipt />
+                      تصوير فاتورة
+                    </button>
+                    <button onClick={() => quick("بيع")}>
+                      <ShoppingCart />
+                      بيع سريع
+                    </button>
+                  </>
+                )}
                 <label className="camera">
                   <Camera />
                   بحث بالشكل
@@ -1247,11 +1543,14 @@ function App() {
                 زر الصوت لرفع تسجيل قصير. أو استخدم ميكروفون الكيبورد.
               </small>
             )}
-            <div className="flex">
+            <div className="flex chatHead">
               <Crown />
               <b>المَلِك</b>
               <button
                 onClick={() => {
+                  unlockAudio();
+                  localStorage.malekSpeak = speak ? "0" : "1";
+                  if (speak) finishVoice();
                   VV(!speak);
                   if (!speak) read("أهلا يا حاج");
                 }}
@@ -1260,7 +1559,8 @@ function App() {
                 {speak ? "كتم" : "صوت"}
               </button>
               <small>
-                بحث بالمعنى · {info.embeddings?.toLocaleString("en-US")} سجل
+                {info.semanticReady ? "بحث بالمعنى" : "بحث بالاسم والكود"} ·{" "}
+                {info.embeddings?.toLocaleString("en-US")} سجل
               </small>
               <button
                 onClick={() => {
@@ -1271,6 +1571,70 @@ function App() {
               >
                 محادثة جديدة
               </button>
+            </div>
+            <div className="voicebar">
+              {navigator.mediaDevices?.getUserMedia && (
+                <button
+                  className="green"
+                  disabled={busy || decoding}
+                  onClick={() => {
+                    if (hands) {
+                      finishVoice();
+                      return;
+                    }
+                    unlockAudio();
+                    loop.current = true;
+                    handsMode(true);
+                    L("");
+                    startListening.current();
+                  }}
+                >
+                  {hands ? "إنهاء المحادثة" : "محادثة صوتية"}
+                </button>
+              )}
+              {talking && (
+                <button
+                  onClick={() => {
+                    mute();
+                    if (hands) resumeLoop();
+                  }}
+                >
+                  قاطع الملك
+                </button>
+              )}
+              <label>
+                سرعة الصوت{" "}
+                <select
+                  value={rate}
+                  onChange={(e) => {
+                    localStorage.rate = e.target.value;
+                    setRate(Number(e.target.value));
+                  }}
+                >
+                  {[0.85, 1, 1.15, 1.3].map((v) => (
+                    <option key={v}>{v}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={wake}
+                  onChange={(e) => wakeMode(e.target.checked)}
+                />{" "}
+                نداء «يا ملك»
+              </label>
+              {hands && (
+                <small>
+                  {talking
+                    ? "الملك بيرد…"
+                    : recording
+                      ? "الميكروفون مفتوح، اتكلم واسكت ثانية"
+                      : decoding
+                        ? "بسمع التسجيل…"
+                        : "ثانية واحدة…"}
+                </small>
+              )}
             </div>
             <div className="scroll">
               {!messages.length && (
@@ -1293,6 +1657,15 @@ function App() {
                   {m.answer && (
                     <div className="answer">
                       {m.answer}
+                      <button
+                        className="replay"
+                        onClick={() => {
+                          finishVoice();
+                          read(m.answer);
+                        }}
+                      >
+                        اسمع الرد
+                      </button>
                       <small>{m.ai ? "المَلِك · Qwen 3.5" : "المَلِك"}</small>
                       {m.token && approval.current === m.token && (
                         <div className="flex">
@@ -1326,7 +1699,7 @@ function App() {
               {busy && <p>ثانية واحدة…</p>}
               <div ref={bottom} />
             </div>
-            <div className="flex wrap">
+            <div className="flex wrap suggestions">
               {!approval.current &&
                 messages.length > 0 &&
                 context.current.length > 0 &&
@@ -1468,10 +1841,30 @@ function App() {
         {tab === 5 && (
           <div className="stack">
             <div className="panel stack">
-              <h2>ربط موبايل والدك</h2>
+              <h2>ربط الموبايل</h2>
+              <div className="flex wrap">
+                <select
+                  aria-label="صلاحية الموبايل"
+                  value={phoneRole}
+                  onChange={(e) => role(e.target.value)}
+                >
+                  <option value="viewer">بحث فقط</option>
+                  <option value="seller">بحث وخصم</option>
+                  <option value="manager">مدير المخزون</option>
+                </select>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={remember}
+                    onChange={(e) => trust(e.target.checked)}
+                  />{" "}
+                  جهاز موثوق لمدة ٣٠ يوم
+                </label>
+              </div>
               <p>
-                على شبكة واي فاي موثوقة، امسح الكود بموبايل واحد. الربط بيدي
-                صلاحية تعديل المخزون لمدة ٣٠ دقيقة على الشبكة المحلية عبر HTTP.
+                امسح الكود خلال ٣ دقايق على نفس الشبكة. الاتصال بشهادة محلية.
+                طابق البصمة قبل الثقة فيها. افتح الربط من الكمبيوتر كل مرة تشغّل
+                البرنامج. إيقاف الربط بيلغي الأجهزة المحفوظة.
               </p>
               <button
                 className="green"
@@ -1480,6 +1873,11 @@ function App() {
               >
                 {link ? "إيقاف الربط" : "إظهار كود الربط"}
               </button>
+              {!link && status?.active && (
+                <button onClick={() => pair(true)}>
+                  فصل الأجهزة وإعادة الربط
+                </button>
+              )}
               {link && (
                 <div className="pairbox">
                   <b>
@@ -1487,7 +1885,7 @@ function App() {
                       ? "✓ الموبايل اتربط"
                       : "افتح كاميرا الموبايل ووجّهها للكود"}
                   </b>
-                  {!status?.connected && (
+                  {link && (
                     <QRCodeSVG
                       className="phonecode"
                       value={link}
@@ -1507,6 +1905,41 @@ function App() {
                     لازم الجهازين يكونوا على نفس الشبكة. الكود خاص بموبايل واحد،
                     ما تشاركوش مع حد.
                   </small>
+                  {status?.fingerprint && (
+                    <details>
+                      <summary>بصمة الشهادة</summary>
+                      <code
+                        style={{
+                          overflowWrap: "anywhere",
+                          direction: "ltr",
+                          display: "block",
+                        }}
+                      >
+                        {status.fingerprint}
+                      </code>
+                    </details>
+                  )}
+                  {status?.devices?.map((d) => (
+                    <div className="flex wrap" key={d.id}>
+                      {d.name} •{" "}
+                      {
+                        { manager: "مدير", seller: "بيع", viewer: "بحث" }[
+                          d.role
+                        ]
+                      }{" "}
+                      {d.trusted ? "• موثوق" : ""}
+                      <button
+                        onClick={async () =>
+                          setStatus(await api("mobile", { revoke: d.id }))
+                        }
+                      >
+                        فصل الجهاز
+                      </button>
+                    </div>
+                  ))}
+                  <button disabled={pairing} onClick={() => pair(false, true)}>
+                    كود لجهاز إضافي
+                  </button>
                   <button disabled={pairing} onClick={() => pair(true)}>
                     كود جديد وإيقاف القديم
                   </button>
@@ -1515,6 +1948,55 @@ function App() {
             </div>
             <div className="panel stack">
               <h2>بيانات المحل</h2>
+              <form
+                className="shop"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const f = new FormData(e.currentTarget);
+                  const data = Object.fromEntries(f);
+                  const save = async (logo) => {
+                    try {
+                      await api("shop", { ...data, logo });
+                      await refresh();
+                      notify("اتحفظت بيانات المحل");
+                    } catch (err) {
+                      notify(err.message);
+                    }
+                  };
+                  if (data.logo?.size) photo(data.logo, save);
+                  else save(info.shop.logo);
+                }}
+              >
+                <label>
+                  اسم المحل
+                  <input name="name" defaultValue={info.shop.name} required />
+                </label>
+                <label>
+                  التليفون
+                  <input name="phone" defaultValue={info.shop.phone} />
+                </label>
+                <label>
+                  النشاط
+                  <input name="activity" defaultValue={info.shop.activity} />
+                </label>
+                <label>
+                  اللون
+                  <input
+                    name="color"
+                    type="color"
+                    defaultValue={info.shop.color}
+                  />
+                </label>
+                <label>
+                  اللوجو
+                  <input type="file" name="logo" accept="image/*" />
+                </label>
+                <button className="green">حفظ بيانات المحل</button>
+              </form>
+              <p>
+                الذاكرة {info.ram} جيجا • الرخصة {info.licenseKind} • البحث
+                المحلي {info.embeddings} صنف
+              </p>
               <div className="flex wrap">
                 <a href="/api/excel" download="Malek.xlsx">
                   تصدير Excel

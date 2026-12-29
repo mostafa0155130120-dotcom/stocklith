@@ -118,7 +118,7 @@ function Line({ r, pos, set, remove, kind, api }) {
                 }
               >
                 {label(a)} • رصيد {a.qty ?? "؟"} • {money(a.price)}{" "}
-                {a.similar ? "(مشابه)" : ""}
+                {a.remembered?" • اخترته قبل كده لنفس المورد":a.similar ? "(مشابه)" : ""}
               </button>
             ))}
           </div>
@@ -322,7 +322,7 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
         qty: r.qty === "" ? null : Number(r.qty),
         price: Number(r.price),
         cost: Number(r.cost),
-        reviewed: r.reviewed,
+        reviewed: r.reviewed, supplierText:r.code||r.name,
         op: r.op,
       }));
       V(
