@@ -18,6 +18,8 @@ Do not hardcode the current shop's catalogue taxonomy: other spare-parts shops m
 
 **Required extended acceptance checklist:** read [SHOP_LIFECYCLE.md](SHOP_LIFECYCLE.md) before implementing multi-shop/client support. It records Mostafa's 17:18 request to plan every operation, including first-run/login, store identity changes, catalogue import/update/replace, per-store taxonomy, staff accounts, multiple phones, offline conflict/revocation/switching, backup/restore/migration/update, and two-store end-to-end security tests. Keep all previous requirements and defects. This is an additional release gate, not a replacement for the OCR/AI backlog.
 
+**Commercial product roadmap:** read [PRODUCT_ROADMAP.md](PRODUCT_ROADMAP.md) for owner-requested feature priorities and evidence-based release gates (17:23 Cairo). Quality gates precede new features; preserve all earlier QA, lifecycle and adaptive AI requirements. No action should be considered solved merely because a new feature is added.
+
 ---
 
 # Current handoff — interrupted V3.3 candidate / repository cleanup
