@@ -202,8 +202,9 @@ headers = {
 }
 
 
-def workbook(rows):
+def workbook(rows, title="Stocklith"):
     book = openpyxl.Workbook(write_only=True)
+    book.properties.title = title
     page = book.create_sheet("المحل")
     for row in rows:
         cells = []
@@ -267,6 +268,7 @@ def stage(s, mode, raw, maps=None):
             with gzip.open(io.BytesIO(raw)) as stream:
                 payload = json.loads(stream.read(350000001))
             guard.verify(payload)
+            guard.verify_owner(s.home, payload)
             for k in ("part", "log", "chat", "bill"):
                 rows = payload.get(k, [])
                 assert len({r["id"] for r in rows}) == len(rows) and all(
@@ -283,7 +285,7 @@ def stage(s, mode, raw, maps=None):
             s.pack(payload)
         except Exception:
             raise HTTPException(400, "نسخة غير صالحة")
-        s.pending[token] = (now, s.version(), mode, payload, raw)
+        s.pending[token] = (now, s.version(), mode, payload, raw, s.brain.owner.get())
         return dict(
             token=token,
             count=len(payload["part"]),
@@ -428,7 +430,7 @@ def stage(s, mode, raw, maps=None):
         raise
     except Exception as e:
         raise HTTPException(400, "تعذرت قراءة الأعمدة أو الملف")
-    s.pending[token] = (now, s.version(), mode, items, raw)
+    s.pending[token] = (now, s.version(), mode, items, raw, s.brain.owner.get())
     return dict(
         token=token,
         count=len(items),
@@ -444,7 +446,8 @@ def accept(s, b):
     with s.lock:
         entry = s.pending.get(b.get("token"))
         s.require(entry and time.monotonic() - entry[0] < 1800, "ارفع الملف من جديد")
-        _, version, mode, payload, raw = entry
+        _, version, mode, payload, raw, owner = entry
+        s.require(owner == s.brain.owner.get(), "المعاينة لجلسة تانية")
         if b.get("mapping"):
             return stage(s, mode, raw, b["mapping"])
         s.require(version == s.version() and b.get("confirm") is True, "راجع المعاينة من جديد")
@@ -484,6 +487,8 @@ def accept(s, b):
             tmp.replace(s.home / "shop.json")
         if mode == "restore":
             (s.home / "sync-store").write_text(secrets.token_hex(16))
+            s.pairing.stop()
+            s.sessions.clear()
         s.pending.clear()
         s.orders_api.pending.clear()
         s.assistant.pending.clear()
@@ -500,6 +505,11 @@ def routes(app, s):
 
     @app.post("/api/field-photo")
     def upload_photo(b: dict):
+        s.require(
+            b.get("scope") == s.notebook_id()
+            and b.get("shop") == (s.home / "sync-store").read_text(),
+            "راجع هوية الدفتر",
+        )
         import base64
 
         raw = base64.b64decode(str(b.get("data", "")).split(",")[-1], validate=True)
@@ -602,7 +612,8 @@ def routes(app, s):
                 )["items"]
                 return workbook(
                     [[v.split("|")[0] for v in headers.values()]]
-                    + [[x.get(k) for k in headers] for x in items]
+                    + [[x.get(k) for k in headers] for x in items],
+                    s.offline.profile(s.home)["name"],
                 )
             rows = [
                 [
@@ -660,11 +671,12 @@ def routes(app, s):
                         x.get("cost"),
                     ]
                 )
-        return workbook(rows)
+        return workbook(rows, s.offline.profile(s.home)["name"])
 
     @app.post("/api/sync3")
     def sync(b: dict):
         role = s.access.get()
+        s.require(b.get("scope", s.notebook_id()) == s.notebook_id(), "الدفتر لحساب مختلف")
         with s.lock:
             ack = []
             errors = []
@@ -683,6 +695,7 @@ def routes(app, s):
 
             grant = dict(
                 mobile=s.brain.owner.get() in s.pairing.devices,
+                scope=s.notebook_id(),
                 shop=shop,
                 role=role,
                 device=s.brain.owner.get(),
@@ -702,6 +715,15 @@ def routes(app, s):
                     and received["until"] > time.time(),
                     "ملف الحركة غير موثوق أو انتهت صلاحيته",
                 )
+                if not received["mobile"]:
+                    s.require(
+                        any(
+                            hashlib.sha256(token.encode()).hexdigest() == received["device"]
+                            and token in s.sessions
+                            for token in list(s.sessions)
+                        ),
+                        "الجلسة الأصلية منتهية",
+                    )
                 if received["mobile"]:
                     device = s.pairing.devices.get(received["device"])
                     s.require(
@@ -714,7 +736,10 @@ def routes(app, s):
                 s.actor.set("ملف • " + received["name"])
             since = int(b.get("since", 0))
             events = b.get("events", [])
-            s.require(not events or b.get("shop") == shop, "النسخة مختلفة، راجع المحل")
+            s.require(
+                (not events and not b.get("shop")) or b.get("shop") == shop,
+                "النسخة مختلفة، راجع المحل",
+            )
             s.require(len(events) <= 100, "ابعت دفعة أصغر")
             saved = {e.get("uuid"): e for e in s.logs.values() if e.get("uuid")}
             pending = []

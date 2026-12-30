@@ -4,84 +4,77 @@
 
 # Stocklith
 
-**AI-powered, offline-first inventory management for auto-parts shops.**
+**Offline-first inventory management and AI assistance for auto-parts shops.**
 
-نظام ذكي لإدارة محلات قطع الغيار: ابحث، بيع، سجل فواتيرك وتابع المخزون من الكمبيوتر والموبايل.
+نظام محلي لإدارة مخزون قطع الغيار والمبيعات والفواتير باللغة العربية.
 
 ![Windows](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square&logo=windows)
 ![Offline](https://img.shields.io/badge/Offline-first-08786E?style=flat-square)
 ![Arabic](https://img.shields.io/badge/Arabic-RTL-08786E?style=flat-square)
 ![Status](https://img.shields.io/badge/Status-Development%20Preview-D97706?style=flat-square)
 
-[Features](#features) · [How it works](#how-it-works) · [Architecture](#architecture) · [Developer setup](docs/DEVELOPMENT.md)
+[Features](#features) · [Workflow](#workflow) · [Architecture](#architecture) · [Development](docs/DEVELOPMENT.md)
 
 </div>
 
 ## What is Stocklith?
 
-Stocklith replaces scattered spreadsheets and manual stock checks with one Arabic workspace built for the daily needs of an Egyptian spare-parts shop. The owner can find a part by name or code, ask the AI about stock and prices, review supplier invoices, and manage daily sales — without depending on the internet.
+Stocklith gives spare-parts shops one Arabic workspace to import their catalogue, find compatible parts, compare prices, review supplier invoices and record daily transactions without a mandatory internet connection. Each installation has its own shop identity, local database, owner and employee accounts.
 
-> **“عندك فانوس خلفي هايس 2010؟ طب الياباني بكام؟”**  
-> The built-in AI assistant searches the shop's catalogue and retrieves recorded options, prices and availability. Stock changes require explicit confirmation.
+> **"عندك فانوس تويوتا خلفي؟ طب الياباني بكام؟"**
+> The assistant retrieves recorded inventory facts and follows the conversation context. Stock changes require explicit confirmation.
 
 ## Features
 
-| | Feature | What it does |
-|:--:|---|---|
-| 🔎 | **Smart catalogue search** | Find parts by name, code, vehicle, year and origin. |
-| 🤖 | **AI assistant** | Ask in Egyptian Arabic, compare options, and review proposed stock actions. |
-| 🧾 | **Invoice OCR** | Read supplier images and PDFs, match items, and review quantities and prices before approval. |
-| 🛒 | **Shop operations** | Record sales, purchases, returns, stock counts and price changes. |
-| 📱 | **Offline mobile journal** | Save drafts and queue movements away from the shop; sync over a trusted local network. |
-| 📊 | **Inventory & reporting** | Track shortages, confirmed alternatives and movement history; import or export spreadsheets. |
-| 🔐 | **Local data control** | Employee roles, device pairing, backups and signed update tooling. |
+| | Capability |
+|:--:|---|
+| 🔎 | **Catalogue:** search names, codes, vehicles, years and origin; compare availability and prices. |
+| 🤖 | **Local AI:** Egyptian Arabic queries, follow-ups, stock totals and proposed actions grounded in the shop's data. |
+| 🧾 | **Supplier invoices:** image/PDF reading, catalogue matching, numeric review and confirmation before stock changes. |
+| 🛒 | **Daily operations:** sales, purchases, linked returns, stock counts, pricing and movement history. |
+| 📱 | **Mobile journal:** paired devices, encrypted offline drafts, queued movements and local-network sync. |
+| 📊 | **Data management:** spreadsheet import/export, quality review, shortage tracking and confirmed alternatives. |
+| 🔐 | **Shop control:** mandatory owner setup, employee roles, isolated installations, session/device revocation and sealed same-install backups. |
+| 🛠️ | **Distribution:** Windows staging and signed application-file updates with tested file rollback. |
 
-## How it works
+## Workflow
 
 ```mermaid
 flowchart LR
-    A["Import catalogue<br/>Excel / CSV"] --> B["Search parts<br/>or ask the AI"]
+    A["Set up shop<br/>and import catalogue"] --> B["Find parts<br/>or ask AI"]
     B --> C["Sale, purchase<br/>or invoice review"]
+    M["Mobile journal<br/>offline"] -->|LAN sync| C
     C --> D["Confirm transaction"]
     D --> E["Update stock<br/>and audit history"]
-    M["Mobile journal<br/>offline"] -->|LAN sync| D
 ```
 
 ## Architecture
 
-One local **modular monolith** — shop operations remain independent of the language model. The AI retrieves catalogued facts; validated transaction services control changes to inventory.
+A local modular monolith with independently organized AI, inventory, invoices, security and database modules. Each installation has a separate data root and shop identity. The language model cannot directly write inventory.
 
 ```mermaid
 flowchart TB
-    subgraph Clients["User interfaces"]
-        D["Windows · React"]
-        M["Mobile · IndexedDB / PWA"]
-    end
-    D --> API["FastAPI · Local API"]
-    M -->|LAN sync| API
-    subgraph Core["Backend modules"]
-        API --> I["Inventory / Orders"]
-        API --> A["AI / Retrieval"]
-        API --> O["Invoice review / OCR"]
-    end
-    I --> DB[("PostgreSQL<br/>Local database")]
+    D["Desktop · React"] --> API["FastAPI · Authentication / Roles"]
+    M["Mobile · PWA / IndexedDB"] -->|Paired LAN sync| API
+    API --> I["Inventory / Orders"]
+    API --> A["AI / Retrieval"]
+    API --> O["Invoice review / OCR"]
+    I --> DB[("Shop-scoped PostgreSQL")]
     A --> DB
-    A --> L["Qwen 3.5 4B · Ollama<br/>Multilingual E5"]
+    A --> L["Local Qwen 3.5 4B · Ollama<br/>Multilingual E5"]
     O --> T["Tesseract OCR"]
     O --> I
 ```
 
-**Tech stack:** Python · FastAPI · PostgreSQL · React · Ollama / Qwen · ONNX · Tesseract · Service Worker
-
-## Project structure
+**Stack:** Python · FastAPI · PostgreSQL · React · Ollama · ONNX · Tesseract · Service Worker
 
 ```text
 backend/      API, AI, inventory, invoices, security and storage
-frontend/     React UI and offline mobile journal
-packaging/    Windows installer, updater and publisher utilities
-scripts/      Development setup and build
-tests/        Unit, integration, browser and benchmark tests
-docs/         Guides, test evidence and development handoff
+frontend/     Desktop interface and offline mobile journal
+packaging/    Windows installer and signed update tooling
+scripts/      Development build
+tests/        Unit, integration, browser and benchmark suites
+docs/         Architecture, product roadmap and acceptance evidence
 ```
 
 ## Getting started
@@ -91,13 +84,17 @@ Development prerequisites: **Windows x64**, **Python 3.14**, **Node.js 22** and 
 ```powershell
 npm ci
 npm run build
+npm run lint
+npm run typecheck
 npm test
 ```
 
-Build output is staged in `dist/`. For a complete local runtime, follow the [developer setup guide](docs/DEVELOPMENT.md). Never run development or integration tests against a shop's database.
+See the [developer setup guide](docs/DEVELOPMENT.md) for the complete local runtime and disposable test environments. Never point test suites at shop data.
 
-## Documentation
+## Release status
 
-[Architecture](docs/ARCHITECTURE.md) · [Shop guide (Arabic)](docs/SHOP.md) · [Testing](docs/TESTS.md) · [Distribution](docs/DISTRIBUTION.md) · [Development handoff](docs/HANDOFF.md)
+**Development preview, not a production release.** The latest development report records 340 catalogue inclusion checks, 205 browser dialogue turns and two isolated test shops. Synthetic invoice evaluation achieved 10/10 fully numeric documents on desktop and 3/10 on a mobile browser simulation. An independent unseen synthetic Arabic JPEG failed full extraction on both platforms. These are not scores on real supplier photos or physical phones; see the test evidence for remaining dialogue and OCR regressions.
 
-> **Development preview:** real supplier invoice accuracy, physical Android/iOS testing, clean Windows installation and licensing/security checks remain release gates. Shop records, credentials, model weights and signing keys are not included in this repository.
+Remaining gates include unseen real invoices, independent language understanding and model evaluation, physical Android/iOS pairing and offline OCR, cold recovery from a lost computer, interrupted database migration, and clean Windows installation. Same-install backup seals authenticate archives; they do not encrypt exported data. Shop records, credentials, model weights and signing keys are not committed.
+
+[Architecture](docs/ARCHITECTURE.md) · [Shop guide (Arabic)](docs/SHOP.md) · [Test evidence](docs/TESTS.md) · [Distribution](docs/DISTRIBUTION.md) · [Roadmap](docs/PRODUCT_ROADMAP.md) · [Handoff](docs/HANDOFF.md)

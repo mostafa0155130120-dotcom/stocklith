@@ -31,6 +31,13 @@ FILES = tuple(Path(p).name for p in MODULES) + (
     "web/field.js",
     "web/field-sw.js",
     "web/field.html",
+    "web/icon.svg",
+    "web/manifest.webmanifest",
+    *(f"web/{weight}.woff2" for weight in (400, 500, 700, 800)),
+    *(
+        f"web/{package}-license.txt"
+        for package in ("tajawal", "lucide-react", "qr", "react", "react-dom")
+    ),
 )
 if len(FILES) != len(set(FILES)):
     raise ValueError("Duplicate installed filename")

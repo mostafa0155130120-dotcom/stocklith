@@ -3,6 +3,7 @@ const $ = (id) => document.getElementById(id),
   enc = new TextEncoder(),
   dec = new TextDecoder(),
   subtle = crypto.subtle;
+let scope;
 let db,
   secret,
   book,
@@ -31,7 +32,8 @@ const sw =
         .then(() => navigator.serviceWorker.ready)
         .catch(() => null)
     : Promise.resolve(null);
-function local(value, slot = "v3") {
+function local(value, slot = "v3", legacy = false) {
+  if (!legacy) slot = scope + ":" + slot;
   return new Promise((ok, no) => {
     let tx = db.transaction("safe", value ? "readwrite" : "readonly"),
       store = tx.objectStore("safe"),
@@ -505,6 +507,7 @@ async function sync() {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       shop: book.shop,
+      scope,
       since: book.cursor,
       events: book.events.slice(0, 100),
       grant: book.transfer || null,
@@ -513,6 +516,11 @@ async function sync() {
   }).catch(() => {
     throw Error("الكمبيوتر مش متصل. راجع الشبكة والربط");
   });
+  if ([401, 403].includes(r.status)) {
+    localStorage.removeItem("field-active");
+    location.reload();
+    return;
+  }
   if (!r.ok)
     throw Error(
       (await r.json().catch(() => ({}))).detail ||
@@ -532,7 +540,7 @@ async function sync() {
     const send = await fetch("/api/field-photo", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(p),
+      body: JSON.stringify({ ...p, shop: book.shop, scope }),
     }).catch(() => null);
     if (send?.ok) p.sent = true;
   }
@@ -572,7 +580,45 @@ $("unlock").onclick = () =>
       f.onsuccess = () => ok(f.result);
       f.onerror = () => no(Error("التخزين مش متاح"));
     });
-    const prev = await local();
+    const response = await fetch("/api/field-scope", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(4000),
+    }).catch(() => null);
+    if (response && !response.ok) {
+      localStorage.removeItem("field-active");
+      throw Error("سجّل دخولك أو راجع ربط الجهاز الأول");
+    }
+    scope = response
+      ? (await response.json()).scope
+      : localStorage.getItem("field-active");
+    if (!scope) throw Error("اربط الجهاز أول مرة قبل الشغل من غير شبكة");
+    let prev = await local();
+    if (!prev && response) {
+      const legacy = await local(undefined, "v3", true);
+      if (legacy) {
+        const old = await read(legacy).catch(() => null);
+        if (
+          old?.grant?.mobile &&
+          old.grant.device &&
+          confirm("تراجع ارتباط الدفتر القديم بنفس الجهاز قبل نقله؟")
+        ) {
+          const check = await fetch("/api/sync3", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ shop: old.shop, scope }),
+          });
+          if (
+            check.ok &&
+            (await check.json()).grant.device === old.grant.device
+          ) {
+            prev = legacy;
+            const journal = await local(undefined, "pending", true);
+            if (journal) await local(journal, "pending");
+            await local(prev);
+          }
+        }
+      }
+    }
     book = prev
       ? await read(prev)
       : { items: {}, events: [], photos: [], cursor: 0, role: "viewer" };
@@ -587,6 +633,7 @@ $("unlock").onclick = () =>
         }
       }
     }
+    localStorage.setItem("field-active", scope);
     $("pass").value = "";
     $("gate").hidden = true;
     $("desk").hidden = false;

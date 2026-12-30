@@ -1,3 +1,9 @@
+# Development branch update test
+
+Use the matching trusted update.py and release_files.py together. The signed file list includes the entire built web tree, including the manifest, icon, fonts and notices. Keep each earlier updater with its own archives and recovery directory. Preflight refuses a missing file in the recovery set before the first write. Program rollback leaves the current data directory in place. No database migration or disaster recovery assurance follows from this test.
+
+For a disposable verification, build the development stage, copy dist contents and a clean runtime to a new directory named update- followed by a unique suffix outside Git. Set UPDATE_TOOLS to the absolute packaging/windows source folder. From the new directory run its bundled Python with -X utf8 and the absolute path to tests/integration/update_lab.py. This creates a throwaway verification identity and synthetic sentinel, exercises signed updates and intentionally leaves the lab unsuitable for distribution. No publisher key, installed application or live port is needed.
+
 # Current source layout
 
 The repository now groups the installer and updater under `packaging/windows/`, and publisher tools under `packaging/publisher/`. Build a disposable stage using `scripts/build.py`; see [DEVELOPMENT.md](DEVELOPMENT.md). The V3.2 instructions and hashes below are historical, not instructions to install the unreviewed V3.3 candidate. Do not use new updater code with an old signed archive.

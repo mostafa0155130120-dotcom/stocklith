@@ -97,7 +97,7 @@ def profile(home):
     return (
         json.loads(path.read_text("utf8"))
         if path.exists()
-        else dict(name="ملك الياباني", phone="", color="#08786e", logo="", activity="قطع غيار")
+        else dict(name="Stocklith", phone="", color="#08786e", logo="", activity="قطع غيار")
     )
 
 
@@ -105,7 +105,7 @@ def set_profile(home, b):
     values = {
         k: str(b.get(k, "")).strip()[:65] for k in ("name", "phone", "activity", "color", "address")
     }
-    values["name"] = values["name"] or "ملك الياباني"
+    values["name"] = values["name"] or "Stocklith"
     if not re.fullmatch("#[0-9a-fA-F]{6}", values["color"]):
         raise HTTPException(400, "راجع الاسم واللون")
     logo = b.get("logo", "")

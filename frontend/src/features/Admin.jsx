@@ -13,14 +13,15 @@ export function dateLabel(value) {
     (h ? "، " + (+h % 12 || 12) + ":" + m + " " + (+h >= 12 ? "م" : "ص") : "")
   );
 }
-export function Admin({ api, go, order }) {
+export function Admin({ api, go, order, owner }) {
   const [users, U] = useState([]),
     [files, F] = useState([]),
     [err, E] = useState("");
   useEffect(() => {
-    api("staff")
-      .then(U)
-      .catch((e) => E(e.message));
+    if (owner)
+      api("staff")
+        .then(U)
+        .catch((e) => E(e.message));
     api("received")
       .then(F)
       .catch((e) => E(e.message));
@@ -48,11 +49,16 @@ export function Admin({ api, go, order }) {
             تكرار الكود
           </button>
         </div>
-        <details>
+        <details hidden={!owner}>
           <summary>حسابات الموظفين</summary>
           {users.map((x) => (
             <p key={x.id}>
-              {x.name} · {x.role === "seller" ? "بيع" : "بحث"}{" "}
+              {x.name} ·{" "}
+              {x.role === "manager"
+                ? "مدير"
+                : x.role === "seller"
+                  ? "بيع"
+                  : "بحث"}{" "}
               <button
                 onClick={() =>
                   confirm("تقفل الحساب؟") && save({ remove: x.id })
@@ -81,6 +87,7 @@ export function Admin({ api, go, order }) {
             <select name="role">
               <option value="viewer">بحث</option>
               <option value="seller">بيع</option>
+              <option value="manager">مدير عمليات</option>
             </select>
             <button className="green">إضافة موظف</button>
           </form>
@@ -160,7 +167,55 @@ export function Alternatives({ api, refresh }) {
     </details>
   );
 }
-export function draftDB(key, value) {
+// Queue saves per draft so a slower large encryption cannot overwrite a later edit.
+const queues = new Map();
+export function draftDB(key, value, material) {
+  const job = (queues.get(key) || Promise.resolve())
+    .catch(() => {})
+    .then(async () => {
+      if (value === null) return storedDraft(key, null);
+      const raw = Uint8Array.from(material.match(/../g), (pair) =>
+        parseInt(pair, 16),
+      );
+      const secret = await crypto.subtle.importKey(
+        "raw",
+        raw,
+        "AES-GCM",
+        false,
+        ["encrypt", "decrypt"],
+      );
+      const additionalData = new TextEncoder().encode(key);
+      async function seal(data) {
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const ciphertext = await crypto.subtle.encrypt(
+          { name: "AES-GCM", iv, additionalData },
+          secret,
+          new TextEncoder().encode(JSON.stringify(data)),
+        );
+        await storedDraft(key, { iv, ciphertext });
+      }
+      if (value !== undefined) return seal(value);
+      const row = await storedDraft(key);
+      if (!row) return;
+      if (!row.ciphertext) {
+        await seal(row);
+        return row;
+      }
+      const bytes = await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: row.iv, additionalData },
+        secret,
+        row.ciphertext,
+      );
+      return JSON.parse(new TextDecoder().decode(bytes));
+    });
+  queues.set(key, job);
+  const release = () => {
+    if (queues.get(key) === job) queues.delete(key);
+  };
+  job.then(release, release);
+  return job;
+}
+function storedDraft(key, value) {
   return new Promise((ok, no) => {
     let r = indexedDB.open("malek-drafts", 1);
     r.onupgradeneeded = () => r.result.createObjectStore("orders");

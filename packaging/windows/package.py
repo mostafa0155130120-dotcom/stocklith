@@ -36,35 +36,9 @@ with zipfile.ZipFile(
             and not ("blobs" in rel.parts or p.name == "4b")
         ):
             continue
-        if rel.parts[0] == "web" and p.suffix not in (
-            ".woff2",
-            ".svg",
-            ".js",
-            ".html",
-            ".txt",
-            ".webmanifest",
-        ):
+        if rel.parts[0] == "web" and rel.as_posix() not in FILES:
             continue
         if rel.parts[:2] == ("runtime", "ai") and p.name not in ("e5.onnx", "tokenizer.json"):
-            continue
-        if (
-            rel.parts[0] == "web"
-            and not p.name.endswith("-license.txt")
-            and p.name
-            not in (
-                "400.woff2",
-                "500.woff2",
-                "700.woff2",
-                "800.woff2",
-                "app.js",
-                "field.js",
-                "field-sw.js",
-                "field.html",
-                "manifest.webmanifest",
-                "icon.svg",
-                "index.html",
-            )
-        ):
             continue
         if p.name == "offline.py":
             code = customer_code(p.read_text("utf8"))

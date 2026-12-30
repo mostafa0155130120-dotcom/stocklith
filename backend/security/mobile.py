@@ -203,6 +203,7 @@ class Pairing:
                 sock = socket.socket()
                 try:
                     sock.bind((host, 0 if test else 18655))
+                    sock.listen(64)  # Queue first QR scan until the ASGI thread is ready.
                 except OSError:
                     sock.close()
                     return JSONResponse({"detail": "منفذ الموبايل مش متاح. راجع الشبكة."}, 400)
@@ -353,7 +354,7 @@ class Pairing:
                 return JSONResponse(
                     {"detail": "افتح الربط من الكمبيوتر واكتب الكود هنا.", "reason": "pair"}, 403
                 )
-            common = ("info", "search", "version", "related", "sync3")
+            common = ("info", "search", "version", "related", "sync3", "field-scope")
             extended = (
                 "change",
                 "chat",

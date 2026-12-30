@@ -62,6 +62,26 @@ const { chromium } = require("playwright-core"),
           }),
       );
     assert((await keys()).includes("transaction32:" + key));
+    const sealed = await staff.evaluate(
+      (key) =>
+        new Promise((resolve) => {
+          const db = indexedDB.open("malek-drafts");
+          db.onsuccess = () => {
+            const read = db.result
+              .transaction("orders")
+              .objectStore("orders")
+              .get("transaction32:" + key);
+            read.onsuccess = () =>
+              resolve(
+                Boolean(
+                  read.result.ciphertext && read.result.iv && !read.result.rows,
+                ),
+              );
+          };
+        }),
+      key,
+    );
+    assert(sealed, "Order is encrypted in IndexedDB");
     await call(manager, "staff", { remove: id });
     await call(staff, "info", undefined, 401);
     const [other, key2] = await add();

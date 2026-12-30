@@ -145,11 +145,41 @@ def digest(payload):
     ).hexdigest()
 
 
+def initialize_identity(home: Path) -> None:
+    """Immutable installation ID. Unlike sync-store, restore never rotates this."""
+    path = home / "shop-id"
+    if not path.exists():
+        with path.open("x", encoding="ascii") as file:
+            file.write(secrets.token_hex(16))
+    if not re.fullmatch("[0-9a-f]{32}", path.read_text("ascii")):
+        raise RuntimeError("هوية المحل تالفة")
+
+
+def backup_mac(home: Path, data: dict) -> str:
+    import hmac
+
+    return hmac.new(
+        (home / "db.key").read_bytes(), b"stocklith-backup:" + digest(data).encode(), hashlib.sha256
+    ).hexdigest()
+
+
+def verify_owner(home: Path, data: dict) -> None:
+    check(
+        data.get("shopId") == (home / "shop-id").read_text("ascii")
+        and secrets.compare_digest(
+            str(data.get("seal", "")),
+            backup_mac(home, {k: v for k, v in data.items() if k not in ("checksum", "seal")}),
+        ),
+        "النسخة غير موثقة للمحل ده. النسخ القديمة محتاجة استرجاع معزول ومراجعة المالك",
+    )
+
+
 def snap(s):
     with s.lock:
         d = {k: list(v.values()) for k, v in s.state.items() if k != "config"}
         d.update(
             schema=31,
+            shopId=(s.home / "shop-id").read_text("ascii"),
             shop=s.offline.profile(s.home),
             devices=[
                 {k: x.get(k) for k in ("id", "name", "role", "until", "remember")}
@@ -160,6 +190,7 @@ def snap(s):
                 for x in s.config.values()
             ],
         )
+        d["seal"] = backup_mac(s.home, d)
         d["checksum"] = digest(d)
         return gzip.compress(s.pack(d).encode())
 
@@ -250,13 +281,14 @@ def verify(d):
 class Sessions(dict):
     def get(self, key, default=None):
         x = super().get(key)
-        if not x or x["expires"] < time.monotonic():
+        if not x or min(x["expires"], x["idle"]) <= time.monotonic():
             self.pop(key, None)
             return default
         return x
 
     def __contains__(self, k):
-        return self.get(k) != None
+        x = super().get(k)
+        return bool(x and min(x["expires"], x["idle"]) > time.monotonic())
 
     def discard(self, k):
         self.pop(k, None)
@@ -298,10 +330,19 @@ def login(s, b):
         salt = secrets.token_hex(16)
         user = dict(
             id=1,
-            uid=(user or {}).get("uid") or secrets.token_hex(16),
+            uid=(user.get("uid") or hashlib.sha256(user["salt"].encode()).hexdigest())
+            if user
+            else secrets.token_hex(16),
             salt=salt,
             hash=pw(b["new"], salt),
         )
+        if not s.config and not (s.home / "shop.json").exists():
+            s.offline.set_profile(
+                s.home,
+                {"color": "#08786e", **(b.get("profile") or {})}
+                if isinstance(b.get("profile"), dict)
+                else {"color": "#08786e"},
+            )
         s.put("config", user)
         s.config[1] = user
         s.pairing.stop()
@@ -314,9 +355,10 @@ def login(s, b):
         role=user.get("role", "manager"),
         name=name or "المدير",
         expires=now + 8 * 3600,
+        idle=now + 1800,
     )
     r = JSONResponse(True)
-    r.set_cookie("malek31", token, max_age=28800, httponly=True, samesite="strict")
+    r.set_cookie(s.cookie_name, token, max_age=28800, httponly=True, samesite="strict")
     return r
 
 
@@ -355,7 +397,7 @@ def routes(s):
                     "اسم الموظف مكرر أو ناقص",
                 )
                 check(
-                    b.get("role") in ("viewer", "seller")
+                    b.get("role") in ("viewer", "seller", "manager")
                     and isinstance(b.get("password"), str)
                     and len(b["password"]) >= 10,
                     "حدد الصلاحية وكلمة مرور ١٠ حروف على الأقل",

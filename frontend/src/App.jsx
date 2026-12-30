@@ -44,7 +44,7 @@ import {
   Trash2,
   Copy,
 } from "lucide-react";
-const mobile = !["18651", "18643", "18644"].includes(location.port);
+const mobile = !["18651", "18643", "18644", "18645"].includes(location.port);
 const tabs = [
   "الرئيسية",
   "قطع الغيار",
@@ -95,9 +95,7 @@ function App() {
   const lastPhoto = useRef(0),
     pairSerial = useRef(0),
     lockSend = useRef(false);
-  const [savedOrder, arrange] = useState(
-    JSON.parse(localStorage.categories || "[]"),
-  );
+  const [savedOrder, arrange] = useState([]);
   const [compact, group] = useState(false);
   function quick(kind = "توريد", rows = []) {
     O({ kind, rows });
@@ -123,10 +121,10 @@ function App() {
     [busy, B] = useState(false),
     [saving, S] = useState(false),
     [locked, K] = useState(false),
-    [recent, U] = useState(JSON.parse(localStorage.recent || "[]")),
+    [recent, U] = useState([]),
     [all, A] = useState(false);
   useEffect(() => {
-    if (mobile || info?.role !== "manager" || locked) return;
+    if (mobile || !info?.owner || locked) return;
     let active = true;
     async function check() {
       try {
@@ -142,7 +140,7 @@ function App() {
       active = false;
       clearInterval(timer);
     };
-  }, [link, info?.role, locked]);
+  }, [link, info?.owner, locked]);
   const bottom = useRef(),
     timer = useRef(),
     context = useRef([]),
@@ -242,6 +240,10 @@ function App() {
         approval.current = null;
         go(0);
       }
+      if (!info || info.draftId !== i.draftId) {
+        U(JSON.parse(localStorage["recent:" + i.draftId] || "[]"));
+        arrange(JSON.parse(localStorage["categories:" + i.draftId] || "[]"));
+      }
       I(i);
       document.title = i.shop.name;
       document.documentElement.style.setProperty("--shop", i.shop.color);
@@ -319,7 +321,7 @@ function App() {
     approval.current = null;
     context.current = [x.id];
     let arr = [x.id, ...recent.filter((id) => id !== x.id)].slice(0, 12);
-    localStorage.recent = JSON.stringify(arr);
+    localStorage["recent:" + info.draftId] = JSON.stringify(arr);
     U(arr);
     D({ detail: x });
   }
@@ -469,27 +471,61 @@ function App() {
   async function login(e) {
     e.preventDefault();
     try {
-      await api("login", Object.fromEntries(new FormData(e.target)));
-      refresh(true);
-      notify("تم الحفظ");
+      const values = Object.fromEntries(new FormData(e.target));
+      if (creating) {
+        if (values.new !== values.repeat) throw Error("كلمتين المرور مختلفين");
+        values.profile = { name: values.shopName, phone: values.phone };
+        if (values.image?.size)
+          values.profile.logo = await new Promise((resolve) =>
+            photo(values.image, resolve),
+          );
+        delete values.image;
+      }
+      await api("login", values);
+      location.reload();
     } catch (e) {
       alert(e.message);
     }
   }
+  const creating = locked && entitlement?.setup;
   const password = (
     <form onSubmit={login} className="panel stack">
       <Lock />
-      <h2>ملك الياباني</h2>
-      {locked && (
+      <h2>Stocklith</h2>
+      {creating && !entitlement.profileExists && (
+        <>
+          <label>
+            اسم المحل
+            <input name="shopName" maxLength={65} placeholder="اختياري" />
+          </label>
+          <label>
+            تليفون المحل
+            <input name="phone" type="tel" maxLength={65} />
+          </label>
+          <label>
+            لوجو اختياري
+            <input
+              type="file"
+              name="image"
+              accept="image/jpeg,image/png,image/webp"
+            />
+          </label>
+        </>
+      )}
+      {locked && !creating && (
         <input name="user" placeholder="اسم الموظف • سيبه فاضي للمدير" />
       )}
-      <input
-        name="password"
-        type="password"
-        placeholder={locked ? "كلمة المرور" : "كلمة المرور الحالية لو موجودة"}
-      />
-      {!locked && (
+      {!creating && (
         <input
+          required
+          name="password"
+          type="password"
+          placeholder={locked ? "كلمة المرور" : "كلمة المرور الحالية لو موجودة"}
+        />
+      )}
+      {(!locked || creating) && (
+        <input
+          autoComplete="new-password"
           name="new"
           type="password"
           placeholder="كلمة مرور جديدة"
@@ -497,14 +533,25 @@ function App() {
           required
         />
       )}
-      <button className="green">{locked ? "دخول" : "حفظ كلمة المرور"}</button>
+      {creating && (
+        <input
+          name="repeat"
+          type="password"
+          autoComplete="new-password"
+          placeholder="تأكيد كلمة المرور"
+          required
+        />
+      )}
+      <button className="green">
+        {creating ? "إنشاء حساب المالك" : locked ? "دخول" : "حفظ كلمة المرور"}
+      </button>
     </form>
   );
   if (entitlement && !entitlement.active)
     return (
       <div className="center">
         <div className="panel stack">
-          <h2>تفعيل ملك</h2>
+          <h2>تفعيل Stocklith</h2>
           <p>كود الجهاز</p>
           <code>{entitlement.machine}</code>
           <label>
@@ -535,7 +582,11 @@ function App() {
         <section>
           <Crown />
           <h1>أهلاً بيك في المحل</h1>
-          <p>اكتب كلمة المرور لفتح المخزون</p>
+          <p>
+            {creating
+              ? "اعمل كلمة مرور للمالك من ١٠ حروف على الأقل"
+              : "اكتب كلمة المرور لفتح المخزون"}
+          </p>
           {password}
           <p>{notice}</p>
         </section>
@@ -546,7 +597,7 @@ function App() {
       <main className="connectPage">
         <div className="joinCard">
           <Crown />
-          <strong>ملك الياباني</strong>
+          <strong>Stocklith</strong>
           <h2>
             {matching ? "مستني موافقة الكمبيوتر" : "اربط الموبايل بالمحل"}
           </h2>
@@ -952,6 +1003,16 @@ function App() {
             />
           )}
           <b>{info.shop.name}</b>
+          {!mobile && (
+            <button
+              onClick={async () => {
+                await api("logout", {});
+                location.replace("/");
+              }}
+            >
+              خروج
+            </button>
+          )}
         </div>
         <select
           className="mobileMenu32"
@@ -1181,7 +1242,8 @@ function App() {
                               .filter((v) => v !== src);
                             list.splice(i, 0, src);
                             arrange(list);
-                            localStorage.categories = JSON.stringify(list);
+                            localStorage["categories:" + info.draftId] =
+                              JSON.stringify(list);
                           }}
                           data-cat={c}
                           onClick={() => go(1, { cat: c })}
@@ -1480,6 +1542,7 @@ function App() {
         {tab === 5 && (
           <div className="stack">
             <Admin
+              owner={info.owner}
               api={api}
               go={go}
               order={(o) => {
@@ -1655,6 +1718,7 @@ function App() {
             <div className="panel stack">
               <h2>بيانات المحل</h2>
               <form
+                hidden={!info.owner}
                 className="shop"
                 onSubmit={async (e) => {
                   e.preventDefault();
@@ -1712,7 +1776,7 @@ function App() {
                 <a href="/api/excel" download="Malek.xlsx">
                   تصدير Excel
                 </a>
-                <a href="/api/backup" download="Malek.gz">
+                <a hidden={!info.owner} href="/api/backup" download="Malek.gz">
                   نسخة احتياطية
                 </a>
               </div>
@@ -1724,7 +1788,7 @@ function App() {
                   onChange={(e) => upload(e.target.files[0], "import")}
                 />
               </label>
-              <label>
+              <label hidden={!info.owner}>
                 استرجاع نسخة
                 <input
                   type="file"
@@ -1733,7 +1797,7 @@ function App() {
                 />
               </label>
             </div>
-            {password}
+            {info.owner && password}
             {info.locked && (
               <button
                 onClick={async () => {

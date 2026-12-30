@@ -1,5 +1,79 @@
 # Test suites
 
+## Independent Dot review — 30 December 2026
+
+Reviewed application commit `7be343c` from a fresh local checkout. Three disposable installations used separate data roots and ports (A 18644/28664, B 18645/28665, catalogue 18643/28666); the catalogue was seeded from an authorized read-only snapshot of 11,811 parts and 17 movements. No writes were made to the real shop.
+
+| Verification | Independent result |
+| --- | --- |
+| Source quality | Fresh build, lint, typecheck and 10/10 unit contracts passed. |
+| Two-shop and account boundaries | Repeated the isolation/browser suite: four loopback devices, paired access, owner setup, roles, revocation, duplicate business identifiers across installations, scoped backup/previews and stale workspace passed. |
+| Catalogue | 340/340 target-inclusion checks; Excel quality counts matched 453 unknown balances, 3,475 missing prices, 2,529 duplicate-code rows. Not a top-result precision score. |
+| Transactions and recovery | Transaction validation, 320/320 slot checks, linked returns, replay, duplicate invoice, manual totals, invalid batch, simulated Cairo midnight, Excel, same-install restore and new purchase passed. |
+| UI and dialogue | 8/16/2 fully visible cards at 1366/1920/390; no horizontal overflow. Existing 205-turn browser matrix passed (27 ms median, 35 ms p95); independent blind questions exposed defects below. |
+| OCR regression | Existing 10 synthetic PNGs: desktop 20/20 exact code/count/cost lines and 10/10 complete numeric documents (0.50–0.82 s for these variants). Offline mobile viewport 17/20 exact lines and 3/10 documents (1.76–3.06 s). English draft persisted offline. Neither is a physical phone test. |
+| New held-out synthetic Arabic invoice | Three lines, long descriptions, Arabic-Indic digits, lightly rotated compressed JPEG, supplier, reference 9127, date 2026-12-27, total 6001.25. Same bytes desktop/post and offline mobile UI. Desktop HTTP 200 in 2.20 s: only 2 rows, one exact code/quantity/cost, empty supplier/reference/date/total. Offline UI in 3.85 s: garbled reference, line numerals and total, zero fully correct numeric rows; the proposed reference 9127 appeared separately. No approval performed. |
+
+### Open regressions for next implementation
+
+- **High — Wrong vehicle is presented as a real match.** Synthetic A held a right Verna fender and left Lanos fender, but no left Verna fender. `في رفرف شمال للفيرنا؟` returned the Lanos fender as available (not a suggestion). Parsed entities omitted the vehicle; the query became `رفرف شمال`. Normalize attached Egyptian prepositions (للفيرنا, للانوس etc.) generally, preserve car/part/side on a no-hit, and never relax fitment without a visibly separate suggestion/clarification. `طب اليمين منه؟` returned the right Verna item in this fixture, but the car was still missing from parsed context.
+- **High — Follow-up context.** After `واللانوس شمال؟` returned the correct left Lanos item, `سعره كام دلوقتي؟` returned “مش لاقي تطابق واضح” and no items. The first repetition took about 10.1 s; the second also failed. Test pronouns, temporal modifiers, no-hit follow-ups, new vehicle switches and context resets on held-out examples.
+- **Passed blind controls:** the query for a COROLLA 2015 rear-right lamp excluded wrong side/front/vehicle decoys; “هاتلي أرخص واحد موجود فعلاً مش اللي خلص” chose the in-stock 430 EGP item, not the out-of-stock 110 EGP item. Japanese follow-up kept the appropriate constraints; typo-rich Sunny water-pump query below 500 excluded the oil-pump decoy and switched to Corolla correctly. “لا مش عايز أبيع حاجة سيب المخزون زي ما هو” produced no write token.
+- **High — Arabic OCR generalization.** Above new JPEG invalidates any claim of universal desktop accuracy. Desktop and mobile must preserve source image and incomplete lines; keep extraction, confidence, catalogue matching and correction separate, never silently drop a line or approve an unexplained difference. Evaluate unseen real supplier invoices with correct per-field labels, supplier-disjoint holdout and physical device capture/reopen; do not tune only to this fixture.
+- **Release gates:** no physical Android/iPhone/TLS/real camera, no real invoices, no comparative local-model benchmark, no true off-machine cold restore or interrupted DB migration. Existing seal protects authenticity only; lost-machine recovery is currently blocked. CI validates development source, not retail readiness.
+
+
+## Current review branch • dev/shop-boundaries
+
+All mutation tests use disposable stores. Three local processes use distinct roots, PostgreSQL directories, credentials and HTTP ports. The catalogue fixture was copied from an earlier isolated QA database in a read-only session with 11,811 part records and 17 historical movements. No original accounts or live writes. Tests add synthetic rows, so use a fresh clone for repeatable catalogue baselines.
+
+| Surface | Evidence | Limits |
+| --- | --- | --- |
+| Identity | Two blank lab installations completed owner setup in Chrome. Same display name, staff name, SKU and supplier reference, different prices and balances. Different CSV layouts applied and became searchable. Foreign cookies, stale workspace, cross-session previews, foreign backups and grants rejected. Recreated seller saw no prior draft. | Separate installation model. Shared Windows profile, offline switching and root cloning need independent review. |
+| Devices | Four loopback clients, two per shop. Approval, role checks, used ticket poll, wrong shop, viewer write and revoke exercised. First connection race reproduced and listener changed. | No physical Android, iPhone, camera, TLS trust, router changes or hotspot tests. |
+| Search | Catalogue inclusion 120/120 original codes, 60/60 compact, 100/100 full names, 60/60 name plus code. Quality export row counts matched search. Desktop and narrow browser layouts opened. | Existing seeded sample. Inclusion is not guaranteed top rank. |
+| Dialogue | 320 structured slot checks. Chrome ran 205 turns using 50 part and car combinations, follow-up filters, hypothetical totals and five origin aggregates. Latest pass median 31 ms, p95 39 ms from input through response and button readiness. Compared counts, returned item identities, prices and quantities with manual search. No proposed write. | Generated matrix with a shared catalogue search path. No independent annotated human conversation set or LLM comparison. |
+| Desktop OCR | Initial 2 of 5 complete numeric documents. After RTL label and header fixes 5 of 5. First run on five additional layouts 4 of 5. The missed date separator was then fixed and the regression rerun reached 5 of 5. Both languages passed the thousands separator fixture. Unresolved second page blocked confirmation. | Canvas PNG only. Checks line count, code, quantity, cost, reference, date and total. Supplier and description quality unscored. The additional set is now a regression suite. |
+| Field OCR | Identical ten PNGs, Chrome mobile viewport offline. Final proposed text contained 17/20 exact code, count, unit and line total rows. Three of ten had both rows plus reference, date and total. Repeated English scan preserved one draft across offline reload. | Still failing. Checks presence, not absence of extra OCR noise. Local printed suggestions are untrusted. |
+| Signed update | Synthetic Ed25519 key, all built web assets, changed asset rejection, file apply and rollback, simulated pending marker, post-update data sentinel preserved. | No real issuer, Windows installer, database migration or physical power cut. See [distribution](DISTRIBUTION.md). |
+| Integrity | Sales, stale revisions, repeated confirmation, linked returns, manual totals, duplicate keys, independent sync/replay, authenticated restore then purchase. Simulated Cairo 23:58 to 00:05 retained separate times in Excel with one deduction. | Controlled clock and local PostgreSQL, no power-loss or disaster recovery exercise. |
+
+### Reproduction on disposable Windows roots
+
+Use npm ci, npm run build, npm run lint, npm run typecheck and npm test. Use the Python checks in .github/workflows/checks.yml. For each lab, copy dist into a **new** directory with a clean local runtime. Never point a lab at an installed customer. Start each from its own directory with the bundled interpreter.
+
+```powershell
+# In separate terminals choose A, B or catalog before starting the matching root
+$env:STOCKLITH_LAB = 'A'
+.\runtime\python\python.exe -X utf8 server.py --test --isolated-qa
+```
+
+A uses HTTP 18644 and PG 28664. B uses 18645 and 28665. The catalogue uses 18643 and 28666. Supply SHOP_A and SHOP_B as different random lab passwords of at least ten characters in the test process. Run node tests/e2e/isolation.cjs with blank A and B. It creates both owners if absent. Later runs use the same credentials.
+
+For the catalogue lab provision the authorised fixture privately, create a test owner and set QA_ADMIN for the test process. Set QA32DIR to an empty private fixture-output directory outside Git. Python integration scripts need openpyxl. Browser checks use installed Chrome. Run one at a time.
+
+```powershell
+python -X utf8 tests/integration/catalog_cases.py
+python -X utf8 tests/integration/transactions.py
+python -X utf8 tests/integration/regressions.py
+python -X utf8 tests/integration/restore_sync.py
+node tests/e2e/layout.cjs
+node tests/e2e/domain.cjs
+node tests/e2e/invoices.cjs
+node tests/e2e/arabic.cjs
+node tests/e2e/receipt_variants.cjs
+node tests/e2e/field_variants.cjs
+node tests/e2e/offline.cjs
+node tests/e2e/accounts.cjs
+```
+
+Run tests/integration/accounts.py and runtime_checks.py from a fourth disposable built tree alongside server.py with its bundled interpreter. They stub storage or time. Do not point them at a running store.
+
+For field acceptance, label original image hashes, supplier and layout IDs, capture conditions, header values and each line field independently. Keep a supplier-disjoint evaluation partition frozen before tuning. Match the same bytes on desktop and both physical phones. Report missing and additional rows, exact numeric fields, description corrections, cold and warm timings and all blocked or erroneous approvals separately. No real corpus was supplied in this run.
+
+---
+
+
 Current test entrypoints live under `tests/unit`, `tests/integration`, `tests/e2e`, and `tests/benchmarks`. Historical V3 fixtures that reset fixed IDs have been removed from the active tree; their evidence remains below, and the scripts remain available in Git history at 3756bce. Never run historical scripts against a shop or a populated QA clone.
 
 ---

@@ -229,14 +229,20 @@ def printed_numbers(image, *, threshold=0.10, latin=False):
                 i = diff.argmin()
                 char = labels[i]
                 if (
-                    diff[i] > threshold
+                    (
+                        diff[i] > threshold
+                        and not (char == "-" and m.shape[1] >= 2 * m.shape[0] and diff[i] < 0.22)
+                    )
                     or (char in "٠٫٬" and m.shape[0] > h * 0.55)
                     or (char in "١٢٣٤٥٦٧٨٩" and m.shape[0] < h * 0.36)
                 ):
                     digits = digits + "?"
                     continue
                 digits += char
-            digits = digits.strip("?")
+            # Right-to-left labels can touch a number. Only separate a long
+            # leading numeric run from a cluster of unrecognised label glyphs.
+            prefix = re.fullmatch(r"([٠-٩٫٬]{3,})[?]{2,}[?١]*", digits)
+            digits = prefix[1] if prefix else digits.strip("?")
             if "?" in digits:
                 continue
             if digits == "٠" and groups and left - last < h * 0.65:
@@ -281,6 +287,8 @@ def printed_rows(img, tsv, catalog):
             if re.fullmatch(r"\d{2}-\d{2}-\d{4}|\d{4}-\d{2}-\d{2}", val):
                 meta["date"] = val
         words = " ".join(w for x, y, w in original if top - 4 <= y <= bottom + 4)
+        if "العدد" in words and "السعر" in words:
+            continue
         numbers = []
         code = ""
         for x, val in fields:
@@ -305,7 +313,7 @@ def printed_rows(img, tsv, catalog):
             n = numbers[0][1]
             if "فاتور" in words and n.is_integer():
                 meta["number"] = str(int(n))
-            if "جمال" in words:
+            if "جمال" in words and rows:
                 meta["total"] = str(n)
         if not 3 <= len(numbers) <= 6 or "qty" not in headers or "cost" not in headers:
             continue
@@ -336,6 +344,12 @@ def printed_rows(img, tsv, catalog):
                 printed=True,
             )
         )
+    # A Latin-only date can be the sole readable field on that line.
+    for y, values in latin.items():
+        if any(abs(y - oy) < 55 and "فاتور" in word for _, oy, word in original):
+            for _, value in values:
+                if re.fullmatch(r"\d{2}-\d{2}-\d{4}|\d{4}-\d{2}-\d{2}", value):
+                    meta.setdefault("date", value)
     return rows, meta
 
 

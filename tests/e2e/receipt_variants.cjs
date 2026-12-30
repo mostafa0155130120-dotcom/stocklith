@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
   try {
     const p = await browser.newPage(),
       base = qaUrl;
+    await require("./sign-in.cjs")(p, qaUrl);
     await p.goto(base);
     const cases = [
       [7064, 40, 0, true, false, 255],
@@ -14,6 +15,11 @@ const assert = require("node:assert/strict");
       [5738, 42, 2.6, true, false, 255],
       [2691, 36, 0, false, true, 230],
       [7956, 33, 0, true, false, 255],
+      [3417, 39, -1.5, true, false, 235],
+      [6298, 35, 0, true, true, 255],
+      [4953, 41, 1.2, false, false, 242],
+      [8637, 38, 0, true, false, 211],
+      [5169, 34, -2, true, true, 250],
     ];
     let rows = 0,
       codes = 0,
@@ -65,6 +71,11 @@ const assert = require("node:assert/strict");
         },
         { params, items, sum },
       );
+      if (process.env.QA32DIR)
+        require("node:fs").writeFileSync(
+          process.env.QA32DIR + "/variant" + i + ".png",
+          Buffer.from(data.split(",")[1], "base64"),
+        );
       const start = Date.now();
       const res = await p.request.post(base + "/api/invoice", {
         headers: { origin: base },
@@ -80,11 +91,17 @@ const assert = require("node:assert/strict");
       ).length;
       codes += valid.length;
       complete += Number(
-        valid.length === items.length &&
+        d.lines.length === items.length &&
+          valid.length === items.length &&
           +d.number === params[0] &&
           +d.total === sum &&
           d.date === "2026-11-23",
       );
+      if (i === 4) {
+        assert.equal(complete, 5);
+        console.log("baseline", { rows, codes, complete });
+        rows = codes = complete = 0;
+      }
       console.log(
         i,
         Date.now() - start,
@@ -95,7 +112,8 @@ const assert = require("node:assert/strict");
         d.lines.map((r) => [r.code, r.qty, r.cost]),
       );
     }
-    console.log({ rows, codes, complete });
+    console.log("additional layouts", { rows, codes, complete });
+    assert.equal(complete, 5);
   } finally {
     await browser.close();
   }

@@ -335,6 +335,59 @@ def route(s, b: ChatRequest):
         )
     if "فرق" in norm and not ent and len(ctx) != 2:
         return a.record(msg, "حدد نوعين للمقارنة عشان أوضح السعر والرصيد.", ids=ctx, op="توضيح")
+    from followups import stock_totals
+
+    aggregate = bool(
+        re.search(
+            r"\b(?:(?:كم|كام) (?:قطعه|صنف|وحده|حبه)|(?:مجموع|اجمالي|عدد) (?:القطع|الاصناف|الرصيد|الوحدات|المخزون))\b",
+            norm,
+        )
+    ) and not action_words(norm)
+    if aggregate and re.search(r"\b(?:مبيعات|بعت|قيمه|بكام|امبارح|النهارده|تكلفه|سعر)\b", norm):
+        return a.record(
+            msg, "تقصد عدد الوحدات في المخزون حاليًا ولا قيمة البيع؟", ids=ctx, op="توضيح"
+        )
+    if aggregate:
+        if re.search(r"\b(?:عندي|عندنا|المحل|المخزون)\b", norm):
+            prev = {}
+        clean = " ".join(
+            w
+            for w in norm.split()
+            if w not in filler
+            and w
+            not in {
+                "من",
+                "النوع",
+                "نوع",
+                "تصنيع",
+                "المنشا",
+                "اللي",
+                "الوحدات",
+                "صنف",
+                "الاصناف",
+                "القطع",
+                "كم",
+                "عدد",
+                "وحده",
+                "حبه",
+                "مجموع",
+                "اجمالي",
+                "المخزون",
+                "قطعه",
+                "دلوقتي",
+                "تقولي",
+                "تقوللي",
+                "حاليا",
+                "عندي",
+                "عندنا",
+                "عندك",
+                "المحل",
+            }
+        )
+        ent = catalog.parse(clean)
+        social = None
+        if not ent and clean:
+            return a.record(msg, "حدد القطعة أو بلد المنشأ عشان أحسب الرصيد.", op="توضيح", ids=ctx)
     modifier = bool(
         prev
         and re.search(
@@ -342,6 +395,7 @@ def route(s, b: ChatRequest):
             norm,
         )
         and not action_words(norm)
+        and not aggregate
         and (not ent.get("part") or "مش عايز" in norm)
     )
     if modifier:
@@ -379,7 +433,13 @@ def route(s, b: ChatRequest):
             [x],
             op="سجل السعر",
         )
-    if prev and not modifier and re.search("بكام|منه كام|ارخص|انواع|اسعارهم|قطع", norm) and not ent:
+    if (
+        prev
+        and not modifier
+        and not aggregate
+        and re.search("بكام|منه كام|ارخص|انواع|اسعارهم|قطع", norm)
+        and not ent
+    ):
         clean = norm
         social = None
     if social and not ent:
@@ -559,6 +619,8 @@ def route(s, b: ChatRequest):
         r"\b(?:بيع|بعت|خصم|اخصم|نقص|نقصلي|زود|زودلي|زودنا|استلمت|ورد|خد|عدل|خلي|غير|رجع|اضف|ضيف|سميها|سجل|جرد|جردت|وصلني|اشتريت|ارفع|اضافه|تراجع|اكد|الغي|الغاء)\b",
         clean,
     )
+    if write and write[0] == "غير" and "من غير" in norm:
+        write = None
     if write or re.search("نواقص|اللي خلص|قربت تخلص", clean):
         if write and write[0] in ("جرد", "جردت", "رجع") and "اخر" not in norm:
             if len(ctx) == 1 and re.search(r"\d+", clean):
@@ -627,11 +689,12 @@ def route(s, b: ChatRequest):
             ent = merged
         if (
             not ent
+            and not aggregate
             and ctx
             and (not leftover or re.search(r"التاني|الاول|التالت|اتنين|تلاته", norm))
         ):
             return a.ask(dict(b, context=ctx))
-        if not ent and not any(w in catalog.posts for w in leftover):
+        if not aggregate and not ent and not any(w in catalog.posts for w in leftover):
             return s.inventory_service.route(s, b)
         if not ent.get("part") and not follow and leftover:
             ent["description"] = " ".join(leftover)
@@ -670,13 +733,36 @@ def route(s, b: ChatRequest):
         else "بحث"
     )
     with s.lock:
-        r = s.search(q, filters, limit=12)
+        r = s.search(q, filters, limit=max(1, len(s.parts)) if aggregate else 12)
         insufficient = (
             not r["count"]
             and limits.minimum
             and s.search(q, dict(filters, minQty=0, mode=""), limit=1)["count"]
         )
     items = r["items"]
+    if aggregate:
+        stats = stock_totals([x["qty"] for x in items])
+        answer = (
+            f"{stats['units']} قطعة برصيد مسجل • {stats['available']} صنف متاح من {stats['matched']} صنف"
+            if stats["matched"]
+            else "مفيش أصناف مطابقة للطلب."
+        )
+        if stats["unknown"]:
+            answer += f" • {stats['unknown']} صنف رصيده مجهول خارج المجموع"
+        sample = items[:12]
+        states[key] = dict(
+            at=now, filters=ent, ids=[x["id"] for x in sample], intent="إحصاء", limits=limits
+        )
+        return a.record(
+            msg,
+            answer,
+            sample,
+            op="إحصاء",
+            summary=stats,
+            entities=ent,
+            lookup=dict(q=q, **filters),
+            count=r["count"],
+        )
     if intent == "أرخص":
         items = [x for x in items if x["price"] is not None and x["price"] > 0][:1]
     ids = [x["id"] for x in items]

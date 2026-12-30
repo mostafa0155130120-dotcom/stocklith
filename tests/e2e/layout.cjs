@@ -10,6 +10,7 @@ const { chromium } = require("playwright-core"),
       console.error(e.message);
       process.exitCode = 1;
     });
+    await require("./sign-in.cjs")(p, qaUrl);
     await p.goto(qaUrl);
     await p.locator("nav button").nth(1).click();
     await p.waitForSelector("article");

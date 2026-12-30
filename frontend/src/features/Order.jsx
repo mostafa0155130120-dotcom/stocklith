@@ -35,14 +35,14 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
     dk = "transaction32:" + info.draftId;
   useEffect(() => {
     if (rows.length || pages.length)
-      draftDB(dk, { kind, rows, head, pages, failed }).catch(() =>
-        E("مساحة المسودة مش كفاية"),
+      draftDB(dk, { kind, rows, head, pages, failed }, info.draftKey).catch(
+        () => E("مساحة المسودة مش كفاية"),
       );
   }, [rows, kind, head, pages, failed]);
   useEffect(() => {
     let active = true;
     (async () => {
-      const v = await draftDB(dk);
+      const v = await draftDB(dk, undefined, info.draftKey);
       if (!active) return;
       if (initial.received) {
         const draft = await api("draft/" + initial.received);
@@ -577,7 +577,7 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
           {preview ? (
             <div className="panel stack">
               <h2>
-                تأكيد {kind} {head.number} {head.supplier}
+                {info.shop.name} • تأكيد {kind} {head.number} {head.supplier}
               </h2>
               {rows.map((r, i) => (
                 <p key={i}>

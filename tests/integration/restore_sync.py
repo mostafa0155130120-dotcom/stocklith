@@ -71,6 +71,7 @@ backup = u.urlopen(base + "/api/backup").read()
 preview = upload("restore", backup)
 assert preview["bills"] > 0
 assert api("import", dict(token=preview["token"], confirm=True))
+authenticate()
 assert before == api("version")
 purchase()
 print("PASS valid restore with bills then purchase")
