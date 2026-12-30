@@ -1,5 +1,55 @@
 # Test suites
 
+## Current review branch • dev/shop-boundaries
+
+All mutation tests use disposable stores. Three local processes use distinct roots, PostgreSQL directories, credentials and HTTP ports. The catalogue fixture was copied from an earlier isolated QA database in a read-only session with 11,811 part records and 17 historical movements. No original accounts or live writes. Tests add synthetic rows, so use a fresh clone for repeatable catalogue baselines.
+
+| Surface | Evidence | Limits |
+| --- | --- | --- |
+| Identity | Two blank lab installations completed owner setup in Chrome. Same display name, staff name, SKU and supplier reference, different prices and balances. Different CSV layouts applied and became searchable. Foreign cookies, stale workspace, cross-session previews, foreign backups and grants rejected. Recreated seller saw no prior draft. | Separate installation model. Shared Windows profile, offline switching and root cloning need independent review. |
+| Devices | Four loopback clients, two per shop. Approval, role checks, used ticket poll, wrong shop, viewer write and revoke exercised. First connection race reproduced and listener changed. | No physical Android, iPhone, camera, TLS trust, router changes or hotspot tests. |
+| Search | Catalogue inclusion 120/120 original codes, 60/60 compact, 100/100 full names, 60/60 name plus code. Quality export row counts matched search. Desktop and narrow browser layouts opened. | Existing seeded sample. Inclusion is not guaranteed top rank. |
+| Dialogue | 320 structured slot checks. Chrome ran 205 turns using 50 part and car combinations, follow-up filters, hypothetical totals and five origin aggregates. Latest pass median 31 ms, p95 39 ms from input through response and button readiness. Compared counts, returned item identities, prices and quantities with manual search. No proposed write. | Generated matrix with a shared catalogue search path. No independent annotated human conversation set or LLM comparison. |
+| Desktop OCR | Initial 2 of 5 complete numeric documents. After RTL label and header fixes 5 of 5. First run on five additional layouts 4 of 5. The missed date separator was then fixed and the regression rerun reached 5 of 5. Both languages passed the thousands separator fixture. Unresolved second page blocked confirmation. | Canvas PNG only. Checks line count, code, quantity, cost, reference, date and total. Supplier and description quality unscored. The additional set is now a regression suite. |
+| Field OCR | Identical ten PNGs, Chrome mobile viewport offline. Final proposed text contained 17/20 exact code, count, unit and line total rows. Three of ten had both rows plus reference, date and total. Repeated English scan preserved one draft across offline reload. | Still failing. Checks presence, not absence of extra OCR noise. Local printed suggestions are untrusted. |
+| Integrity | Sales, stale revisions, repeated confirmation, linked returns, manual totals, duplicate keys, independent sync/replay, authenticated restore then purchase. Simulated Cairo 23:58 to 00:05 retained separate times in Excel with one deduction. | Controlled clock and local PostgreSQL, no power-loss or disaster recovery exercise. |
+
+### Reproduction on disposable Windows roots
+
+Use npm ci, npm run build, npm run lint, npm run typecheck and npm test. Use the Python checks in .github/workflows/checks.yml. For each lab, copy dist into a **new** directory with a clean local runtime. Never point a lab at an installed customer. Start each from its own directory with the bundled interpreter.
+
+```powershell
+# In separate terminals choose A, B or catalog before starting the matching root
+$env:STOCKLITH_LAB = 'A'
+.\runtime\python\python.exe -X utf8 server.py --test --isolated-qa
+```
+
+A uses HTTP 18644 and PG 28664. B uses 18645 and 28665. The catalogue uses 18643 and 28666. Supply SHOP_A and SHOP_B as different random lab passwords of at least ten characters in the test process. Run node tests/e2e/isolation.cjs with blank A and B. It creates both owners if absent. Later runs use the same credentials.
+
+For the catalogue lab provision the authorised fixture privately, create a test owner and set QA_ADMIN for the test process. Set QA32DIR to an empty private fixture-output directory outside Git. Python integration scripts need openpyxl. Browser checks use installed Chrome. Run one at a time.
+
+```powershell
+python -X utf8 tests/integration/catalog_cases.py
+python -X utf8 tests/integration/transactions.py
+python -X utf8 tests/integration/regressions.py
+python -X utf8 tests/integration/restore_sync.py
+node tests/e2e/layout.cjs
+node tests/e2e/domain.cjs
+node tests/e2e/invoices.cjs
+node tests/e2e/arabic.cjs
+node tests/e2e/receipt_variants.cjs
+node tests/e2e/field_variants.cjs
+node tests/e2e/offline.cjs
+node tests/e2e/accounts.cjs
+```
+
+Run tests/integration/accounts.py and runtime_checks.py from a fourth disposable built tree alongside server.py with its bundled interpreter. They stub storage or time. Do not point them at a running store.
+
+For field acceptance, label original image hashes, supplier and layout IDs, capture conditions, header values and each line field independently. Keep a supplier-disjoint evaluation partition frozen before tuning. Match the same bytes on desktop and both physical phones. Report missing and additional rows, exact numeric fields, description corrections, cold and warm timings and all blocked or erroneous approvals separately. No real corpus was supplied in this run.
+
+---
+
+
 Current test entrypoints live under `tests/unit`, `tests/integration`, `tests/e2e`, and `tests/benchmarks`. Historical V3 fixtures that reset fixed IDs have been removed from the active tree; their evidence remains below, and the scripts remain available in Git history at 3756bce. Never run historical scripts against a shop or a populated QA clone.
 
 ---

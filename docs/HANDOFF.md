@@ -1,3 +1,26 @@
+# Stocklith development checkpoint • dev/shop-boundaries
+
+Started from 00826f1 in a separate checkout. Read [current QA evidence](TESTS.md), [shop lifecycle](SHOP_LIFECYCLE.md) and [product roadmap](PRODUCT_ROADMAP.md) before older notes. This branch is for review. No customer deployment.
+
+## Installation and identity
+
+One Windows installation owns one database and data root. Separate lab processes simulate installations. The test port selector is only active with both test flags. There is no production multi-store selector. Existing directory, activation IDs, shop.json, account credentials and database tables remain in place. First launch without an owner requires a local password. The default label is Stocklith. Leave the username blank for the owner. Operations managers can manage stock, sellers can sell, viewers can search. Owner administration includes staff, pairing, shop setup and backups. Desktop sessions expire after eight hours or thirty minutes without a qualifying POST. Revoking a staff login invalidates its sessions.
+
+The persistent shop-id is separate from the sync-store generation. Draft encryption uses a key derived from the local database credential and authenticated draft identity. Existing desktop drafts are converted when read. A password change keeps the prior owner ID. Field books retain encrypted journal storage under an installation and principal scope. A remembered device can review migration of its legacy book while online. Old unbound books require separate recovery. Data already held on a disconnected device cannot be remotely erased. Do not rely on shared OS accounts for isolation.
+
+## Recovery boundary
+
+New schema 31 backups include shopId, seal and checksum. Authenticated same-install restore keeps accounts, rotates the sync generation, closes device access and requires re-login. A foreign, unsealed or tampered archive is refused. Preserve the entire original installation securely, including its database credential and shop identity. A standalone archive cannot recover a lost computer on this branch. Do not rotate keys or discard old backups. An audited legacy recovery path, cold restore and interrupted migration rollback remain release blockers. The seal authenticates, it does not encrypt an exported archive.
+
+## Next acceptance gates
+
+1. Review field revocation while disconnected, same browser profile switching stores with pending operations, legacy recovery and credential rotation. Test Windows clean install, signed update, migration interruption and rollback using expendable installations.
+2. Prioritise field OCR. Repeat the same-image benchmark with unseen suppliers, per-field labels and review of incomplete rows. Keep the original, proposed reading and human correction separate. Current tests do not establish supplier invoice reliability.
+3. Expand unconstrained Egyptian dialogue and competing model evaluation. Only local Qwen 3.5 4B weights were available in the inspected runtime. No engine replacement. The UI matrix scores catalogue tools and arithmetic, not generation.
+4. Preserve the Stage 1 and Stage 2 queues in PRODUCT_ROADMAP.md. Avoid new transaction types until the Stage 0 gates pass.
+
+---
+
 # Product branding — Stocklith (30 December 2026)
 
 Mostafa selected **Stocklith** as the independent product name, with a blue modular inventory-cube mark. The shop's name is not the product name. The former repository was `mostafa0155130120-dotcom/malek-al-yabany`; the same private repository (ID 1515324962) was renamed to `mostafa0155130120-dotcom/stocklith`, verified after branding commit `265e97b`. Fetch the new remote and latest main before resuming; preserve existing local WIP and do not force-push. Dot updated the README, favicon/PWA icon and visible browser titles, package metadata, and this handoff. The former repository's Git history is preserved. New remote: https://github.com/mostafa0155130120-dotcom/stocklith.git. Use a normal fetch/merge or fresh checkout without overwriting original Codex WIP.
