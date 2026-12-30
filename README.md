@@ -1,67 +1,62 @@
-# ملك الياباني • مرشح 3.2
+# Malek AI | ملك الياباني
 
-التطوير مستمر على V3. هذه نسخة مراجعة معزولة. لا تُطبّق على مخزون المحل أثناء الاختبار. اقرأ [النتائج](TESTS.md) و[المتبقي](HANDOFF.md) قبل تجربة [التحديث](DISTRIBUTION.md). تعليمات المستخدم في [دليل المحل](SHOP.md). الملاحظات الأقدم تحت الخط للتاريخ.
+**Offline-first inventory and AI assistant for Egyptian auto-parts shops.**
 
----
+Malek brings catalogue search, daily shop transactions and supplier invoice review into a single Arabic workspace. It runs locally on Windows and keeps shop data on the owner's device.
 
-# ملك الياباني • مرشح 3.1 للاختبار
+> Development candidate — not approved for commercial deployment. Real supplier invoices, physical Android/iOS devices and independent installer/security validation remain release gates.
 
-إدارة قطع غيار محلية. البحث والبيع اليدوي مستقلان عن نموذج المحادثة. يعتمد المَلِك على بيانات الأصناف ويحتفظ بموضوع السؤال حتى عند عدم وجود نتائج. مراجعة الفاتورة واعتمادها خطوتان منفصلتان.
+## Features
 
-- [تشغيل المحل والموبايل](SHOP.md)
-- [التحديث والتوزيع](DISTRIBUTION.md)
-- [أدلة الاختبار وحدودها](TESTS.md)
-- [حالة التطوير](HANDOFF.md)
+- **Inventory:** search by name, part code, vehicle, year and origin; track stock, prices, confirmed alternatives and shortages.
+- **Malek assistant:** Egyptian Arabic queries, contextual catalogue retrieval, price/stock comparisons and confirmed transactional actions.
+- **Invoices and sales:** supplier image/PDF review, purchases, quick sales, returns, stock counts, price changes and audit exports.
+- **Mobile field journal:** local pairing, offline drafts and queued movements with conflict-aware LAN synchronisation.
+- **Data control:** Excel/CSV import and export, roles, backup/restore and signed update tooling.
 
-هذه نسخة اختبار. احتفظ ببيانات العميل داخل جهازه. لا تضع ملفات التشغيل أو النسخ أو مفتاح الناشر في المستودع. الأقسام الأقدم أدناه تخص V3.
+## Architecture
 
----
-
-# ملك الياباني · Malek AI V3
-
-نسخة تجريبية محلية لإدارة مخزون قطع غيار السيارات على Windows x64. يقدر صاحب المحل يلاقي القطعة بالكود أو الاسم، يشوف الأنواع والكميات، يراجع طلب بيع أو توريد ويؤكده، ويشوف سجل التعديل. كل محل له رصيد موحّد. المساعد كتابي، وتصوير المستندات مخصص لفواتير الموردين.
-
-**حالة الإصدار** مرشح لاختبار محل واحد. الاختبارات تمت على جهاز التطوير وقاعدة بيانات منفصلة. راجع [نتائج القبول](TESTS.md) و[حدود التوزيع](DISTRIBUTION.md) قبل تسليم أي عميل.
-
-## الاستخدام
-
-1. جهّز المثبت المنفصل وشغّله على حساب Windows الخاص بالمحل. عند أول تشغيل ابعت كود الجهاز للناشر وحمّل ملف التفعيل المطابق. البرنامج يفتح على [واجهة الكمبيوتر المحلية](http://127.0.0.1:18651).
-2. من الإعدادات عيّن كلمة مرور ثم نزّل القالب أو ارفع Excel أو CSV. راجع ربط الأعمدة والتعارضات قبل الحفظ. الصفحة تعرض الصفوف المقبولة والمرفوضة. تقدر تضيف صنف يدويًا بالاسم وتسيب القيم المجهولة فاضية.
-3. افتح قطع الغيار أو اضغط Ctrl+K للبحث. اختار المنشأ للتصفية، واستخدم «نفد» للنوع المنفرد. في تفاصيل الصنف اكتب اسم مجموعة موحّد فقط لبدائل اتأكدت من توافقها. حد التنبيه الافتراضي للمجموعة صفر. بيانات النوع وسعره ورصيده تفضل مستقلة.
-4. من «الفواتير والبيع» اختر العملية، أضف البنود باستخدام F2، راجع المعاينة وأكّدها. افتح السجل للتراجع أو تصدير حركات اليوم. راجع [دليل المحل](SHOP.md) للموبايل والنسخ.
-
-## بنية التطبيق
-
-| المسار | الدور |
-| --- | --- |
-| ui.jsx وPanels.jsx وOrder.jsx | واجهة React عربية، شاشة البحث، الأوامر، مراجعة الاستيراد والمستندات |
-| server.py وinventory3.py | FastAPI على loopback، سجلات PostgreSQL، قاعدة تغييرات ذرية، استيراد ونسخ وتزامن |
-| assistant_local.py وconversation.py | تفسير النص والسياق، توجيه أولي وتخطيط محلي، اقتراحات معلقة مرتبطة بإصدار الصنف |
-| retrieval.py | تمثيلات multilingual E5 عبر ONNX، مع بحث الكود والكلمات وBM25 والتشابه النصي في الخادم |
-| paper.py وocr.cjs وorders.py | تحويل PDF وصور، قراءة مستقلة للأعمدة عبر Tesseract ومقارنة نموذج الرؤية، فحص واعتماد وحركة عكسية |
-| mobile.py وweb/field* | اتصال LAN عبر TLS، موافقة المدير، دفتر مشفّر في IndexedDB وواجهة مخزنة عبر Service Worker |
-| offline.py وsetup.cs وpackage3.py | إدارة نموذج Qwen3.5 4B محليًا، تحقق Ed25519 ومثبت Windows |
-| publisher.cs وissue_license.py | أدوات ناشر منفصلة عن حزمة العميل |
-
-المسارات السريعة للأكواد والأوامر الصريحة لا تحتاج انتظار النموذج. الرسائل الحرة قد تستدعي Qwen للتوجيه ثم لتفسير الطلب. النظام ما زال يستخدم قواعد مصرية وقيودًا صريحة بجانب النموذج. البحث اليدوي مستقل عن خدمة توليد النص. الأرقام الفعلية تُقرأ من سجلات الأصناف. راجع كل عملية مقترحة قبل تأكيدها.
-
-## تشغيل المطور
-
-المستودع للكود فقط. لا يحتوي على قاعدة محل أو مفاتيح أو أوزان أو Python محمول أو مثبت. خذ نسخة عمل جديدة على Windows محلي خارج أي مجلد مزامنة بيانات. استخدم Python وNode وnpm وGit و.NET Framework. تجهيز الاعتماديات من المصدر يحتاج إنترنت مرة واحدة على جهاز التجهيز.
-
-```powershell
-python -X utf8 setup_local.py
-npm run build
-python -X utf8 server.py --test
+```mermaid
+flowchart LR
+    Desktop["Windows desktop / React"] --> API["Local FastAPI"]
+    Phone["Mobile offline journal"] -->|Trusted LAN sync| API
+    API --> Inventory["Inventory & transactions"]
+    API --> Assistant["Catalogue retrieval & Malek"]
+    API --> Invoice["Invoice review & OCR"]
+    Inventory --> DB[("Local PostgreSQL")]
+    Assistant --> DB
+    Assistant --> Model["Qwen 3.5 4B / Ollama"]
+    Invoice --> OCR["Tesseract OCR"]
+    Invoice --> Inventory
 ```
 
-سكربت التجهيز يحضّر حزمة بحث محلية وكتالوجًا فارغًا. يلزم وضع ملفات محرك Ollama والنموذج المحلي في runtime/engine أو إعداد خدمة Ollama محلية بنموذج qwen3.5:4b. راجع offline.py للتخطيط. بديل نظام المطور يستخدم 11434، والمحرك المضمّن 11487. لا تعتمد على نموذج لم يتم تنزيله مسبقًا. حزمة العميل تُبنى من بيئة تجهيز كاملة مستقلة. سكربت التجهيز وحده لا يُعيد إنتاج المثبت النهائي. لا تشغّله فوق نسخة مستخدمة.
+**Stack:** Python · FastAPI · PostgreSQL · React · esbuild · Ollama/Qwen · ONNX multilingual retrieval · Tesseract · IndexedDB/Service Worker · Windows installer.
 
-الاختبار يستخدم 18643 و28643 ومجلد testdata، والإنتاج 18651 و28651 ومجلد data. يستمع الاتصال الإضافي على عنوان الشبكة الخاصة 18655 بعد تفعيله فقط. لا تفتح توجيه منافذ. خزّن مجلد البيانات على قرص محمي بصلاحيات Windows. أجهزة الموظفين تحصل على أدوار بحث أو بيع أو مدير من شاشة الربط.
+## Repository
 
-## حدود معروفة
+```text
+backend/      API, AI, inventory, invoices, storage and security
+frontend/     React application, mobile journal and static assets
+packaging/    Windows installer, updater and publisher tooling
+scripts/      Development setup and build orchestration
+tests/        Unit, integration, browser and benchmark checks
+docs/         Architecture, shop guide, testing and release handoff
+```
 
-- دفتر الموبايل أداة ويب منفصلة تتطلب فتحها أول مرة على اتصال موثوق. التزامن يحصل عند فتحها ووجود الكمبيوتر على نفس الشبكة. لا توجد خدمة مزامنة عبر الإنترنت.
-- استيراد التحديثات محافظ باستخدام هوية الصنف. الشيتات الكبيرة تحتاج انتظار الفهرسة. لا يوجد استكمال تلقائي بعد إعادة تشغيل الخادم أثناء المعاينة.
-- الربط المؤكد بالفاتورة اقتراح في المرات التالية. قارن الأصل دائمًا. تصحيح منظور كامل وقوالب موردين قابلة للتحرير واختبار فواتير حقيقية ما زالت مطلوبة.
-- الاحتفاظ بملفات مصدر قديمة للصوت والتعرف على صور القطع لأغراض تاريخية فقط. لا تتصل بها V3 ولا تدخل المثبّت. راجع [نقطة الاستكمال](HANDOFF.md).
+## Getting started
+
+Windows x64, Python 3.14, Node.js 22 and Git are the development baseline.
+
+```powershell
+npm ci
+npm run build
+npm test
+```
+
+This assembles a **source-only staging build** in `dist/`; it does not install or modify a shop. See the [developer guide](docs/DEVELOPMENT.md) for local runtime provisioning, database isolation and the complete launch procedure.
+
+## Documentation
+
+[Developer setup](docs/DEVELOPMENT.md) · [Architecture](docs/ARCHITECTURE.md) · [Shop guide (Arabic)](docs/SHOP.md) · [Testing](docs/TESTS.md) · [Release & distribution](docs/DISTRIBUTION.md) · [Current handoff](docs/HANDOFF.md)
+
+Shop data, credentials, model weights, signing material and executable bundles are intentionally excluded from this private source repository. Distribution and third-party licence review remain pending.
