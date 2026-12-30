@@ -84,7 +84,12 @@ async function read(file) {
   }
 }
 async function commit(data) {
-  if (data.items === book.items && data.photos === book.photos && book.stamp) {
+  if (
+    data.basket === book.basket &&
+    data.items === book.items &&
+    data.photos === book.photos &&
+    book.stamp
+  ) {
     await local(
       await pack({ stamp: book.stamp, events: data.events }),
       "pending",
@@ -103,7 +108,179 @@ function button(parent, text, action) {
   b.onclick = action;
   $(parent).append(b);
 }
+// One confirmed basket is one journal event. Drafts never change projected stock.
+const amountOf = (lines) =>
+  lines.reduce((sum, l) => sum + l.n * Math.round(l.unit * 100), 0) / 100;
+const affectedLines = (event) => event.lines || [event];
+function describe(lines) {
+  return (
+    lines
+      .map((l) => [book.items[l.id]?.name, l.n, "×", l.unit, "ج"].join(" "))
+      .join("\n") +
+    "\nالإجمالي " +
+    amountOf(lines) +
+    " ج"
+  );
+}
+async function queueOrder(op, lines, fields = {}) {
+  if (
+    !lines.length ||
+    lines.some((l) => !Number.isInteger(l.n) || l.n < 1 || !(l.unit > 0))
+  )
+    throw Error("راجع الكمية والسعر لكل بند");
+  if (!confirm(op + " • هيتسجل عند المزامنة\n" + describe(lines))) return;
+  const order = {
+    uuid: crypto.randomUUID(),
+    op,
+    lines,
+    occurredAt: new Date().toISOString(),
+    amount: amountOf(lines),
+    confirmed: true,
+    ...fields,
+  };
+  await commit({ ...book, basket: null, events: [...book.events, order] });
+  notice("اتحفظ على الجهاز • " + order.uuid.slice(0, 8));
+}
+async function addLine(op, x, n) {
+  const cart = book.basket || { op, lines: [] };
+  if (cart.op !== op) throw Error("خلص المسودة المفتوحة الأول");
+  const unit = op === "بيع" ? x.price : Number($("unit").value);
+  if (!(unit > 0)) throw Error("سجل سعر الوحدة قبل الإضافة");
+  const existing = cart.lines.find((l) => l.id === x.id);
+  if (existing && (existing.unit !== unit || existing.rev !== x.rev))
+    throw Error("السعر أو الرصيد اتغير، راجع البند القديم");
+  const count = (existing?.n || 0) + n;
+  if (
+    !Number.isInteger(count) ||
+    count < 1 ||
+    x.qty == null ||
+    (op === "بيع" && count > x.qty)
+  )
+    throw Error("راجع الكمية والرصيد");
+  const lines = [
+    ...cart.lines.filter((l) => l.id !== x.id),
+    { id: x.id, rev: x.rev, n: count, unit, oldQty: x.qty },
+  ];
+  await commit({ ...book, basket: { op, lines } });
+  $("form").hidden = true;
+  $("basket").scrollIntoView();
+}
+function renderBasket() {
+  const cart = book.basket;
+  $("basket").replaceChildren();
+  if (cart) {
+    $("basket").textContent =
+      "مسودة " + cart.op + " • " + amountOf(cart.lines) + " ج";
+    for (const row of cart.lines)
+      button(
+        "basket",
+        book.items[row.id]?.name +
+          " • " +
+          row.n +
+          " × " +
+          row.unit +
+          " ج • إزالة",
+        () =>
+          run(async () => {
+            const lines = cart.lines.filter((x) => x.id !== row.id);
+            await commit({
+              ...book,
+              basket: lines.length ? { ...cart, lines } : null,
+            });
+          }),
+      );
+    button("basket", "مراجعة وتأكيد " + cart.op, () =>
+      run(async () => {
+        const fields = {};
+        if (cart.op === "توريد") {
+          fields.supplier = prompt("اسم المورد")?.trim();
+          fields.number = prompt("المرجع أو رقم المستند")?.trim();
+          fields.date = prompt("تاريخ المستند يوم/شهر/سنة")?.trim();
+          if (!fields.supplier || !fields.number || !fields.date)
+            throw Error("بيانات التوريد ناقصة، المسودة محفوظة");
+        }
+        await queueOrder(cart.op, cart.lines, fields);
+      }),
+    );
+  }
+  for (const order of book.receipts || []) {
+    const text =
+      order.op + " • حركة " + order.receipt + " • " + order.amount + " ج";
+    button("basket", text, () =>
+      run(async () => {
+        if (order.op !== "بيع" || book.role !== "manager" || cart) {
+          alert(describe(order.lines));
+          return;
+        }
+        if (!confirm(describe(order.lines) + "\nتسجيل مرتجع من البيع ده؟"))
+          return;
+        const lines = [];
+        for (const line of order.lines) {
+          const x = expected(book.items[line.id]);
+          const n = prompt(
+            "عدد المرتجع من " + x.name + " (صفر لتخطي البند)",
+            "0",
+          );
+          if (n === null) return;
+          if (!Number.isInteger(+n) || +n < 0 || +n > line.n || x.blocked)
+            throw Error("راجع المرتجع والرصيد");
+          if (+n) lines.push({ ...line, n: +n, rev: x.rev, oldQty: x.qty });
+        }
+        await queueOrder("مرتجع", lines, { sale: order.receipt });
+      }),
+    );
+  }
+}
+async function reviewConflict(event) {
+  const rows = [],
+    messages = [];
+  for (const line of event.lines) {
+    const item = book.items[line.id];
+    if (
+      !item ||
+      item.archived ||
+      book.events.find((x) =>
+        affectedLines(x).some((l) => l.id === line.id),
+      ) !== event
+    )
+      throw Error("راجع الطلب الأقدم أو حالة الصنف الأول");
+    const unit = event.op === "بيع" ? item.price : line.unit;
+    messages.push(
+      item.name +
+        " • الرصيد " +
+        line.oldQty +
+        " ← " +
+        item.qty +
+        " • سعر الوحدة " +
+        line.unit +
+        " ← " +
+        unit,
+    );
+    if (!unit || (event.op === "بيع" && item.qty < line.n))
+      throw Error(messages.join("\n") + " • راجع البيانات");
+    rows.push({ ...line, unit, rev: item.rev, oldQty: item.qty });
+  }
+  if (
+    !confirm(
+      messages.join("\n") + "\nاعتماد المراجعة الجديدة؟\n" + describe(rows),
+    )
+  )
+    return;
+  const next = {
+    ...event,
+    uuid: crypto.randomUUID(),
+    lines: rows,
+    amount: amountOf(rows),
+    error: null,
+  };
+  await commit({
+    ...book,
+    events: book.events.map((e) => (e === event ? next : e)),
+  });
+  await sync();
+}
 function render() {
+  renderBasket();
   $("status3").textContent =
     Object.keys(book.items).length +
     " صنف · " +
@@ -114,6 +291,12 @@ function render() {
   $("last").textContent = "آخر مزامنة " + (book.last || "لسه ما حصلتش");
   $("queue").textContent = "الحركات المعلقة";
   for (const e of book.events.filter((x) => x.error)) {
+    if (e.lines) {
+      button("queue", "راجع تعارض " + e.op + " • " + e.error, () =>
+        run(() => reviewConflict(e)),
+      );
+      continue;
+    }
     const now = book.items[e.id];
     if (!now || now.archived || book.events.find((x) => x.id === e.id) !== e)
       continue;
@@ -158,21 +341,30 @@ function render() {
   for (const e of book.events)
     button(
       "queue",
-      e.op +
-        " " +
-        (e.n ?? e.price) +
-        " · " +
-        (book.items[e.id]?.name || e.id) +
-        (e.unit ? " شراء " + e.unit : "") +
-        (e.error
-          ? " • " +
-            e.error +
-            " • الحالي " +
-            book.items[e.id]?.qty +
-            " بسعر " +
-            book.items[e.id]?.price
-          : "") +
-        " ×",
+      e.lines
+        ? e.op +
+            " • " +
+            e.lines.length +
+            " بند • " +
+            e.amount +
+            " ج • " +
+            e.uuid.slice(0, 8) +
+            " • إزالة"
+        : e.op +
+            " " +
+            (e.n ?? e.price) +
+            " · " +
+            (book.items[e.id]?.name || e.id) +
+            (e.unit ? " شراء " + e.unit : "") +
+            (e.error
+              ? " • " +
+                e.error +
+                " • الحالي " +
+                book.items[e.id]?.qty +
+                " بسعر " +
+                book.items[e.id]?.price
+              : "") +
+            " ×",
       () =>
         run(async () => {
           if (
@@ -316,7 +508,10 @@ const normalize = (x) =>
     .replace(/[\u064b-\u065f]/g, "")
     .replace(/تيوتا|تويتا/g, "تويوتا")
     .replace(/هاي اس|هياس/g, "هايس")
-    .replace(/هاي لوكس/g, "هايلوكس")
+    .replace(/هاي لوكس|هايلكس/g, "هايلوكس")
+    .replace(/ديماكس/g, "ديمكس")
+    .replace(/[٠-٩]/g, (n) => "٠١٢٣٤٥٦٧٨٩".indexOf(n))
+    .replace(/(^| )(?:لل|بال)(?=[ء-ي]{3})/g, "$1")
     .replace(/(^| )ميه(?= |$)/g, "$1مياه")
     .replace(/طلمبه/g, "طرمبه")
     .replace(/كلاتش/g, "دبرياج")
@@ -325,7 +520,16 @@ const normalize = (x) =>
     .trim();
 function expected(item) {
   let x = { ...item };
-  for (let e of book.events.filter((e) => e.id === x.id)) {
+  for (const event of book.events) {
+    const line = affectedLines(event).find((l) => l.id === x.id);
+    if (!line) continue;
+    const e = event.lines
+      ? {
+          ...line,
+          error: event.error,
+          op: event.op === "بيع" ? "خصم" : "زيادة",
+        }
+      : event;
     if (e.error || e.rev !== x.rev) {
       x.blocked = true;
       break;
@@ -366,16 +570,18 @@ function search() {
         x,
         text: normalize(
           [
-            x.name.replace(
-              /\b((?:19|20)\d\d)\s*[-–—/]\s*((?:19|20)\d\d)\b/g,
-              (m, a, b) =>
-                b >= a && b - a < 50
-                  ? Array.from(
-                      { length: b - a + 1 },
-                      (_, i) => Number(a) + i,
-                    ).join(" ")
-                  : m,
-            ),
+            [x.name, x.years, x.fits]
+              .join(" ")
+              .replace(
+                /\b((?:19|20)\d\d)\s*[-–—/]\s*((?:19|20)\d\d)\b/g,
+                (m, a, b) =>
+                  b >= a && b - a < 50
+                    ? Array.from(
+                        { length: b - a + 1 },
+                        (_, i) => Number(a) + i,
+                      ).join(" ")
+                    : m,
+              ),
             normalize(x.code).replaceAll(" ", ""),
             x.code,
             x.vehicle,
@@ -401,11 +607,18 @@ function search() {
   const found = [];
   for (const { x, text } of idx) {
     if (selectedOrigin && x.country !== selectedOrigin) continue;
-    const exact = tokens.every((w) => text.includes(w));
+    const words = text.split(" ");
+    const isCode =
+      q && normalize(x.code).replaceAll(" ", "") === q.replaceAll(" ", "");
+    const exact = isCode || tokens.every((w) => words.includes(w));
     if (
       !exact &&
       !tokens.every(
-        (w) => text.includes(w) || text.split(" ").some((v) => closeWord(w, v)),
+        (w) =>
+          words.includes(w) ||
+          (!/\d/.test(w) &&
+            !/^يمين|شمال|خلفي|امامي$/.test(w) &&
+            words.some((v) => closeWord(w, v))),
       )
     )
       continue;
@@ -443,14 +656,30 @@ function search() {
       ].join(" "),
       () => {
         if (book.role === "viewer") return;
+        if (result.rank === 2) {
+          notice(
+            "اسم قريب، التوافق مش مؤكد. ابحث بالكود أو الاسم الكامل قبل التسجيل",
+          );
+          return;
+        }
         selected = x;
         $("form").hidden = false;
         $("title").textContent = x.name + " " + x.brand;
         $("op").replaceChildren(
           ...(book.role === "manager"
-            ? ["خصم", "زيادة", "سعر", "جرد"]
-            : ["خصم"]
-          ).map((x) => new Option(x, x)),
+            ? ["خصم", "بيع", "توريد", "زيادة", "سعر", "جرد"]
+            : ["خصم", "بيع"]
+          ).map(
+            (x) =>
+              new Option(
+                x === "خصم"
+                  ? "خصم مخزون فقط"
+                  : x === "زيادة"
+                    ? "زيادة مخزون فقط"
+                    : x,
+                x,
+              ),
+          ),
         );
         $("op").onchange();
         $("num").focus();
@@ -459,7 +688,13 @@ function search() {
   }
 }
 $("op").onchange = () => {
-  $("unit").hidden = $("op").value !== "زيادة";
+  const op = $("op").value;
+  $("form").querySelector("button").textContent = ["بيع", "توريد"].includes(op)
+    ? "أضف للمسودة"
+    : "مراجعة وحفظ في الطابور";
+  $("unit").hidden = !["توريد", "زيادة"].includes(op);
+  $("unit").placeholder =
+    op === "توريد" ? "تكلفة الوحدة" : "سعر الشراء اختياري";
   $("unit").value = "";
   $("num").value = "";
   $("num").step = $("op").value === "سعر" ? ".01" : "1";
@@ -481,6 +716,7 @@ $("form").onsubmit = (e) => {
       x = selected;
     if (x.blocked || expected(book.items[x.id]).rev !== x.rev)
       throw Error("راجع تعارض القطعة أو اختارها من جديد");
+    if (["بيع", "توريد"].includes(op)) return addLine(op, x, v);
     if ((op !== "جرد" && !v) || (op === "خصم" && (x.qty == null || x.qty < v)))
       throw Error("راجع القيمة والرصيد");
     const row = {
@@ -508,7 +744,7 @@ async function sync() {
     body: JSON.stringify({
       shop: book.shop,
       scope,
-      since: book.cursor,
+      since: book.matchSchema === 2 ? book.cursor : 0,
       events: book.events.slice(0, 100),
       grant: book.transfer || null,
     }),
@@ -547,10 +783,17 @@ async function sync() {
   await commit({
     ...book,
     role: d.role,
+    receipts: [
+      ...book.events
+        .filter((e) => e.lines && d.receipts?.[e.uuid])
+        .map((e) => ({ ...e, receipt: d.receipts[e.uuid] })),
+      ...(book.receipts || []),
+    ].slice(0, 12),
     grant: d.grant,
     transfer: book.events.length > d.ack.length ? book.transfer : null,
     shop: d.shop,
     cursor: d.cursor,
+    matchSchema: 2,
     items,
     last: new Date().toLocaleString("ar-EG"),
     photos,
@@ -699,6 +942,7 @@ $("load").onchange = () =>
     if (
       !imp.grant ||
       imp.shop !== book.shop ||
+      book.basket ||
       book.events.length ||
       book.photos.length
     )
@@ -708,13 +952,15 @@ $("load").onchange = () =>
         "استيراد الطلبات وإرسالها عند الاتصال؟\n" +
           imp.events
             .map((e) =>
-              [
-                e.op,
-                e.n ?? e.price,
-                book.items[e.id]?.name,
-                book.items[e.id]?.code,
-                e.unit || "",
-              ].join(" "),
+              e.lines
+                ? describe(e.lines)
+                : [
+                    e.op,
+                    e.n ?? e.price,
+                    book.items[e.id]?.name,
+                    book.items[e.id]?.code,
+                    e.unit || "",
+                  ].join(" "),
             )
             .join("\n"),
       )

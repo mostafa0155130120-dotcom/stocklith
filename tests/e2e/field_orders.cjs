@@ -1,0 +1,105 @@
+// Chrome field notebook with real offline interruption. Only disposable lab URLs.
+const { chromium } = require("playwright-core"),
+  assert = require("node:assert/strict"),
+  base = require("./qa-url.cjs"),
+  { randomUUID } = require("node:crypto");
+(async () => {
+  const browser = await chromium.launch({ channel: "chrome" });
+  try {
+    const c = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+      }),
+      p = await c.newPage(),
+      tag = randomUUID().slice(0, 7);
+    const errors = [];
+    p.on("pageerror", (e) => errors.push(e.message));
+    p.setDefaultTimeout(10000);
+    await require("./sign-in.cjs")(p, base);
+    async function api(path, data) {
+      const r = await p.request.post(base + "/api/" + path, {
+        headers: { Origin: base },
+        data,
+      });
+      assert.equal(r.status(), 200, path);
+      return r.json();
+    }
+    async function add(code, years, price, alias = "") {
+      return (
+        await api("change", {
+          op: "إضافة",
+          item: {
+            name: "قاعدة موتور " + tag,
+            vehicle: "تويوتا",
+            model: "كورولا",
+            code: code + tag,
+            years,
+            price,
+            qty: 9,
+            alias,
+          },
+        })
+      ).after;
+    }
+    const x = await add("HEAD", "2014–2018", 140.5, "كرسي محرك " + tag),
+      y = await add("TAIL", "2020–2023", 70);
+    const find = async (part) =>
+      (await api("search", { q: part.code })).items[0];
+    const open = async () => {
+      await p.goto(base + "/field.html");
+      await p.fill("#pass", "qa " + tag + " field test");
+      await p.click("#unlock");
+      await p.waitForSelector("#list button");
+      await p.waitForFunction(() => !document.querySelector("#desk").inert);
+    };
+    p.on("dialog", (d) => d.accept());
+    await open();
+    await p.waitForFunction(() => navigator.serviceWorker.controller);
+    await c.setOffline(true);
+    for (const [query, count] of [
+      ["قاعدة موتور " + tag + " كورولا 2015", 1],
+      ["كرسي محرك " + tag, 1],
+      ["قاعدة موتور " + tag + " كورولا 2019", 0],
+    ]) {
+      await p.fill("#query", query);
+      const list = await p.locator("#list button").allTextContents();
+      assert.equal(list.length, count, JSON.stringify(list));
+      if (count) assert(list[0].includes(x.code));
+    }
+    async function line(part, n) {
+      await p.fill("#query", part.code);
+      await p.locator("#list button").first().click();
+      await p.selectOption("#op", "بيع");
+      await p.fill("#num", String(n));
+      await p.click("#form button");
+      await p.waitForFunction(() => !document.querySelector("#desk").inert);
+    }
+    await line(x, 1);
+    await line(x, 2);
+    await line(y, 2);
+    await open();
+    assert.match(await p.innerText("#basket"), /561.5/);
+    await p.getByText("مراجعة وتأكيد بيع").click();
+    await p.waitForFunction(() =>
+      document.querySelector("#queue").innerText.includes("بيع"),
+    );
+    await open();
+    assert.match(await p.innerText("#queue"), /561.5/);
+    await c.setOffline(false);
+    await p.waitForFunction(() =>
+      document.querySelector("#basket").innerText.includes("حركة"),
+    );
+    await p.click("#sync");
+    await p.waitForFunction(() => !document.querySelector("#desk").inert);
+    assert.equal((await find(x)).qty, 6);
+    assert.equal((await find(y)).qty, 7);
+    const log = (await api("history", { q: x.code })).items[0];
+    assert.equal(log.kind, "بيع");
+    assert.equal(log.lineTotal, 421.5);
+    assert.deepEqual(errors, []);
+    console.log(
+      "PASS Chrome offline fitment, alias, wrong-year exclusion, encrypted draft reload, repeated SKU, 2-line ledger, replay",
+    );
+  } finally {
+    await browser.close();
+  }
+})();
