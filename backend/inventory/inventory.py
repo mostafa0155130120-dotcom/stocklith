@@ -202,8 +202,9 @@ headers = {
 }
 
 
-def workbook(rows):
+def workbook(rows, title="Stocklith"):
     book = openpyxl.Workbook(write_only=True)
+    book.properties.title = title
     page = book.create_sheet("المحل")
     for row in rows:
         cells = []
@@ -611,7 +612,8 @@ def routes(app, s):
                 )["items"]
                 return workbook(
                     [[v.split("|")[0] for v in headers.values()]]
-                    + [[x.get(k) for k in headers] for x in items]
+                    + [[x.get(k) for k in headers] for x in items],
+                    s.offline.profile(s.home)["name"],
                 )
             rows = [
                 [
@@ -669,7 +671,7 @@ def routes(app, s):
                         x.get("cost"),
                     ]
                 )
-        return workbook(rows)
+        return workbook(rows, s.offline.profile(s.home)["name"])
 
     @app.post("/api/sync3")
     def sync(b: dict):

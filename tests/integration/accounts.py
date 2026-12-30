@@ -54,7 +54,16 @@ async def call(path, body=None, cookie=b"", status=200):
 
 async def run():
     pw = secrets.token_hex(14)
+    await call("info",status=401)
     manager = await call("login", dict(new=pw))
+    stale=await call("login",dict(password=pw))
+    s.sessions[stale.decode().split("=",1)[1]]["idle"]=0
+    await call("version",cookie=stale,status=401)
+    await call("staff",dict(name="Ops",role="manager",password=pw),manager)
+    ops=await call("login",dict(user="Ops",password=pw))
+    await call("staff",cookie=ops,status=403)
+    await call("backup",cookie=ops,status=403)
+    await call("staff",dict(remove=2),manager)
     await call("staff", status=401)
     await call("staff", dict(name="QA", role="viewer", password=pw), manager)
     other = await call("login", dict(user="QA", password=pw))

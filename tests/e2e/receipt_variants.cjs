@@ -112,7 +112,8 @@ const assert = require("node:assert/strict");
         d.lines.map((r) => [r.code, r.qty, r.cost]),
       );
     }
-    console.log("holdout", { rows, codes, complete });
+    console.log("additional layouts", { rows, codes, complete });
+    assert.equal(complete, 5);
   } finally {
     await browser.close();
   }

@@ -696,6 +696,7 @@ def backup():
 @app.get("/api/excel")
 def excel():
     wb = openpyxl.Workbook(write_only=True)
+    wb.properties.title = offline.profile(home)["name"]
     ws = wb.create_sheet("المخزون")
     ws.append(
         "الصنف الكود النوع السعر الرصيد القسم الفرعي المنشأ العربية المسميات المكان الملاحظات".split()
