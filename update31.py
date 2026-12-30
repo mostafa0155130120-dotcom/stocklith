@@ -7,7 +7,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 
 names='server.py offline.py mobile.py orders.py inventory3.py vision31.py brain31.py guard31.py conversation.py assistant_local.py paper.py retrieval.py catalogue.py ocr.cjs web/app.js web/field.js web/field-sw.js web/field.html web/index.html'.split()
 def manifest(files):
-    return b'Malek-update-V3-to-3.1\0'+json.dumps({k:hashlib.sha256(v).hexdigest() for k,v in files.items()},sort_keys=True).encode()
+    return b'Malek-update-V3-to-3.2\0'+json.dumps({k:hashlib.sha256(v).hexdigest() for k,v in files.items()},sort_keys=True).encode()
 def build(dest,key):
     files={n:Path(n).read_bytes() for n in names}
     new=files['offline.py'].decode().replace("if not pub.exists():return dict(active=True,kind='محلي',machine=machine())","if not pub.exists():return dict(active=False,machine=machine())")

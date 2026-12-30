@@ -35,7 +35,7 @@ print('PASS simulated OCR arithmetic / metadata')
 class Clock(datetime.datetime):
     @classmethod
     def now(cls,tz=None):return cls(2026,12,31,0,5,tzinfo=tz)
-inv.datetime=SimpleNamespace(datetime=Clock)
+inv.datetime=SimpleNamespace(datetime=Clock,timedelta=datetime.timedelta)
 sync=next(x.endpoint for x in s.app.routes if x.path=='/api/sync3')
 report=next(x.endpoint for x in s.app.routes if x.path=='/api/report')
 with tempfile.TemporaryDirectory() as folder:
