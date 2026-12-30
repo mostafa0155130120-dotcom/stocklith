@@ -42,11 +42,49 @@ with TemporaryDirectory() as tmp:
     sentinel = Path("data/sentinel")
     sentinel.write_text("old")
     Path("web/index.html").write_text("baseline")
+    # Open and close an actual disposable local PostgreSQL root between program versions.
+    sys.path.insert(0, str(Path.cwd()))
+    from postgres_store import connect
+    import subprocess
+
+    def rows(new_id=None):
+        home = Path.cwd() / "data"
+        runtime = Path.cwd() / "runtime"
+        db = connect(home, runtime, 18971)
+        try:
+            if new_id:
+                db.execute(
+                    "INSERT INTO records(kind,id,body) VALUES('log',%s,%s)",
+                    (new_id, '{"fixture":true}'),
+                )
+            return db.execute("SELECT id FROM records ORDER BY id").fetchall()
+        finally:
+            db.close()
+            subprocess.run(
+                [runtime / "native/bin/pg_ctl.exe", "-D", home / "pg", "-m", "fast", "-w", "stop"],
+                check=True,
+            )
+
+    assert rows(1) == [(1,)]
     up.apply(files)
+    assert rows(2) == [(1,), (2,)]
+    # Corrupted rollback code must not partially replace a working installation.
+    saved = up.backup / up.previous.read_text() / "server.py"
+    baseline = saved.read_bytes()
+    saved.write_bytes(b"damaged")
+    try:
+        up.restore(up.previous)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("rollback accepted damaged files")
+    assert Path("web/index.html").read_bytes() == files["web/index.html"]
+    saved.write_bytes(baseline)
     sentinel.write_text("new")
     assert Path("web/index.html").read_bytes() == files["web/index.html"]
     up.restore(up.previous)
     assert Path("web/index.html").read_text() == "baseline" and sentinel.read_text() == "new"
+    assert rows() == [(1,), (2,)]
     up.write(up.marker, up.previous.read_bytes())
     Path("web/index.html").write_text("partial")
     up.restore(up.marker)
@@ -55,6 +93,7 @@ with TemporaryDirectory() as tmp:
         and Path("web/index.html").read_text() == "baseline"
         and sentinel.read_text() == "new"
     )
+    assert rows() == [(1,), (2,)]
     print(
         "PASS signed files, altered asset rejection, apply, rollback, pending recovery with post-update data preserved"
     )

@@ -40,7 +40,7 @@ def deny(error, function, *args):
 
 
 post("login", {"password": os.environ["QA_ADMIN"]})
-secret = secrets.token_urlsafe(30)
+secret = "عبارة آمنة " + secrets.token_urlsafe(30)
 kit = post("recovery", {"phrase": secret})
 deny(InvalidTag, recovery.inspect_kit, kit, secret + "x")
 deny(InvalidTag, recovery.inspect_kit, kit[:-1] + bytes([kit[-1] ^ 1]), secret)
@@ -48,7 +48,37 @@ preview = recovery.inspect_kit(kit, secret)
 password = secrets.token_urlsafe(20)
 archive = preview["archive"]
 deny(ValueError, recovery.restore_new, preview, password, "wrong")
-recovery.restore_new(preview, password, archive["shopId"])
+# Exercise the same two-step local pipe as the Windows launcher.
+import base64
+
+path = root / "نسخة تجريبية.stocklith"
+path.write_bytes(kit)
+
+
+def send(value):
+    return base64.b64encode(str(value).encode()) + b"\n"
+
+
+def preview_process():
+    process = subprocess.Popen(
+        [sys.executable, "-X", "utf8", "recovery.py", "--wizard"],
+        cwd=root,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    )
+    process.stdin.write(send(path) + send(secret))
+    process.stdin.flush()
+    response = base64.b64decode(process.stdout.readline()).decode()
+    assert archive["shopId"] in response and secret not in response
+    return process
+
+
+cancel = preview_process()
+cancel.communicate(timeout=20)
+assert cancel.returncode != 0 and not (root / "data").exists()
+process = preview_process()
+process.communicate(input=send(password), timeout=120)
+assert process.returncode == 0 and (root / "data/recovery-verified").exists()
 deny(FileExistsError, recovery.restore_new, preview, password, archive["shopId"])
 home = root / "data"
 assert (home / "shop-id").read_text() == archive["shopId"]

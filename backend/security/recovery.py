@@ -117,10 +117,14 @@ def restore_new(payload, password, confirmation):
                     for row in [owner] if kind == "config" else data[kind]:
                         cp.write_row((kind, row["id"], json.dumps(row, allow_nan=False)))
             for kind in ("part", "log", "chat", "bill"):
-                if db.execute("SELECT count(*) FROM records WHERE kind=%s", (kind,)).fetchone()[
-                    0
-                ] != len(data[kind]):
-                    raise RuntimeError("Recovery verification failed")
+                wanted = {x["id"]: x for x in data[kind]}
+                for row_id, body in db.execute(
+                    "SELECT id,body FROM records WHERE kind=%s", (kind,)
+                ):
+                    if wanted.pop(row_id, None) != body:
+                        raise RuntimeError("Recovery verification failed")
+                if wanted:
+                    raise RuntimeError("Recovery missing records")
     finally:
         if db is not None:
             db.close()
@@ -134,6 +138,30 @@ def restore_new(payload, password, confirmation):
     if dest.exists():
         raise FileExistsError("Installation opened during recovery")
     stage.rename(dest)
+
+
+def wizard():
+    """Single local process. No passwords on disk, in arguments or in the preview."""
+    import base64
+
+    def receive():
+        line = sys.stdin.buffer.readline(65536)
+        if not line:
+            raise SystemExit(1)
+        return base64.b64decode(line.strip(), validate=True).decode("utf8")
+
+    path = Path(receive())
+    if path.stat().st_size > LIMIT + 1_000_000:
+        raise SystemExit(1)
+    bundle = inspect_kit(path.read_bytes(), receive())
+    data = bundle["archive"]
+    name = " ".join(data["shop"]["name"].split())[:120]
+    preview = (
+        f"{name}\n{data['shopId']}\n{bundle['created']}\n"
+        f"{len(data['part'])} صنف • {len(data['log'])} حركة • {len(data['bill'])} مستند"
+    )
+    print(base64.b64encode(preview.encode()).decode(), flush=True)
+    restore_new(bundle, receive(), data["shopId"])
 
 
 def main():
@@ -159,4 +187,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    wizard() if sys.argv[1:] == ["--wizard"] else main()

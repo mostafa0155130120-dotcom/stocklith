@@ -61,10 +61,23 @@ marker = backup / "pending"
 previous = backup / "previous"
 
 
+def rollback_inventory(directory):
+    return {
+        k: hashlib.sha256((directory / k).read_bytes()).hexdigest()
+        for k in (*names, "missing")
+        if (directory / k).is_file()
+    }
+
+
 def restore(record):
     d = (backup / record.read_text()).resolve()
     if d.parent != backup or not (d / "missing").is_file():
         raise ValueError("backup")
+    manifest_path = d / "rollback.json"
+    if not manifest_path.is_file() or json.loads(manifest_path.read_bytes()) != rollback_inventory(
+        d
+    ):
+        raise ValueError("Damaged rollback files or earlier updater required")
     missing = (d / "missing").read_text().split()
     # Preflight the whole recovery set before replacing the first file.
     if not set(missing).issubset(names) or any(
@@ -80,14 +93,19 @@ def restore(record):
 
 
 def apply(files):
+    if marker.exists() or Path("data/pg/postmaster.pid").exists():
+        raise RuntimeError("Pending update or open data directory")
     d = backup / datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     (d / "web").mkdir(parents=True)
     for k in names:
         if Path(k).exists():
             shutil.copy2(k, d / k)
     (d / "missing").write_text(" ".join(k for k in names if not Path(k).exists()))
+    write(d / "rollback.json", json.dumps(rollback_inventory(d)).encode())
     if Path("data").exists():
         shutil.copytree("data", d / "data")
+    if any((d / k).read_bytes() != Path(k).read_bytes() for k in names if Path(k).exists()):
+        raise IOError("Incomplete program backup")
     write(marker, d.name.encode())
     try:
         for k, v in files.items():

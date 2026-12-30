@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 
-export function RecoveryKit({ workspace }) {
+export function RecoveryKit({ workspace, verified }) {
   const [busy, working] = useState(false);
   const [message, report] = useState("");
   async function download(event) {
@@ -43,10 +43,11 @@ export function RecoveryKit({ workspace }) {
   return (
     <details>
       <summary>استرداد المحل على جهاز جديد</summary>
+      <p>آخر استرداد تم التحقق منه • {verified || "مفيش استرداد مسجّل"}</p>
       <p>
-        ملف مشفّر للأصناف والحركات والمحادثات وبيانات المحل. الصور ومسودات
-        الأجهزة وكلمات المرور مش ضمن الملف. هتحتاج تضيف الموظفين وتربط الأجهزة
-        تاني.
+        ملف مشفّر للأصناف والحركات والمحادثات وبيانات المحل. ملفات الصور المنفصلة
+        ومسودات الأجهزة وكلمات المرور مش ضمن الملف. هتحتاج تضيف الموظفين وتربط
+        الأجهزة تاني.
       </p>
       <form onSubmit={download}>
         <label>
