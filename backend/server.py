@@ -43,6 +43,7 @@ from classification import norm, groups, classify
 import validation as guard
 import catalog_search as brain
 import catalogue, retrieval, mobile, assistant as assistant_local, inventory as inventory_service
+import supply
 import tempfile, wave
 import offline, asyncio
 from fastapi import WebSocket
@@ -983,6 +984,7 @@ async def live(ws: WebSocket):
 
 guard.routes(sys.modules[__name__])
 inventory_service.routes(app, sys.modules[__name__])
+supply.register(app, sys.modules[__name__])
 
 
 @app.get("/reader/{asset}")

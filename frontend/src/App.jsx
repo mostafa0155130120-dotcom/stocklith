@@ -1,3 +1,4 @@
+import { Supply } from "./components/Supply";
 import { RecoveryKit } from "./components/RecoveryKit";
 import { PartCard } from "./components/PartCard";
 import { api, photo } from "./services/client";
@@ -901,6 +902,9 @@ function App() {
           {x.fits && "توافق مسجل • " + x.fits}{" "}
           {x.alternatives && "بدائل • " + x.alternatives}
         </p>
+        {info.role === "manager" && !x.archived && (
+          <Supply key={x.id} api={api} item={x} />
+        )}
         {related.length > 0 && (
           <details>
             <summary>أنواع وأكواد مرتبطة ({related.length})</summary>

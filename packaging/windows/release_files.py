@@ -11,6 +11,7 @@ MODULES = (
     "inventory/classification.py",
     "inventory/orders.py",
     "inventory/ledger.py",
+    "inventory/supply.py",
     "ai/catalog_search.py",
     "ai/matching.py",
     "ai/assistant.py",
