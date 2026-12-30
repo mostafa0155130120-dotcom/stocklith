@@ -1,5 +1,5 @@
 {
-  "name": "malek-al-yabany",
+  "name": "stocklith",
   "private": true,
   "scripts": {
     "build": "python scripts/build.py",

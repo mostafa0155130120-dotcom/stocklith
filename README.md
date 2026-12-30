@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="frontend/public/icon.svg" alt="Malek AI" width="88" />
+<img src="frontend/public/icon.svg" alt="Stocklith" width="88" />
 
-# Malek AI | ملك الياباني
+# Stocklith
 
 **AI-powered, offline-first inventory management for auto-parts shops.**
 
@@ -17,19 +17,19 @@
 
 </div>
 
-## What is Malek AI?
+## What is Stocklith?
 
-Malek replaces scattered spreadsheets and manual stock checks with one Arabic workspace built for the daily needs of an Egyptian spare-parts shop. The owner can find a part by name or code, ask the AI about stock and prices, review supplier invoices, and manage daily sales — without depending on the internet.
+Stocklith replaces scattered spreadsheets and manual stock checks with one Arabic workspace built for the daily needs of an Egyptian spare-parts shop. The owner can find a part by name or code, ask the AI about stock and prices, review supplier invoices, and manage daily sales — without depending on the internet.
 
 > **“عندك فانوس خلفي هايس 2010؟ طب الياباني بكام؟”**  
-> Malek searches the shop's catalogue and retrieves recorded options, prices and availability. Stock changes require explicit confirmation.
+> The built-in AI assistant searches the shop's catalogue and retrieves recorded options, prices and availability. Stock changes require explicit confirmation.
 
 ## Features
 
 | | Feature | What it does |
 |:--:|---|---|
 | 🔎 | **Smart catalogue search** | Find parts by name, code, vehicle, year and origin. |
-| 🤖 | **Malek AI assistant** | Ask in Egyptian Arabic, compare options, and review proposed stock actions. |
+| 🤖 | **AI assistant** | Ask in Egyptian Arabic, compare options, and review proposed stock actions. |
 | 🧾 | **Invoice OCR** | Read supplier images and PDFs, match items, and review quantities and prices before approval. |
 | 🛒 | **Shop operations** | Record sales, purchases, returns, stock counts and price changes. |
 | 📱 | **Offline mobile journal** | Save drafts and queue movements away from the shop; sync over a trusted local network. |
@@ -40,7 +40,7 @@ Malek replaces scattered spreadsheets and manual stock checks with one Arabic wo
 
 ```mermaid
 flowchart LR
-    A["Import catalogue<br/>Excel / CSV"] --> B["Search parts<br/>or ask Malek"]
+    A["Import catalogue<br/>Excel / CSV"] --> B["Search parts<br/>or ask the AI"]
     B --> C["Sale, purchase<br/>or invoice review"]
     C --> D["Confirm transaction"]
     D --> E["Update stock<br/>and audit history"]

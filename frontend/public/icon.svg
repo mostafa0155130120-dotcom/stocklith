@@ -1,1 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="18" fill="#102939"/><path fill="#ffcd70" d="M12 25L34 43 50 16 66 43 88 25 80 70H20zm9 51H79V84H21Z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-labelledby="title">
+  <title id="title">Stocklith</title>
+  <rect width="100" height="100" rx="20" fill="#122340"/>
+  <g transform="translate(50 50) scale(.52) translate(-80 -80)">
+    <path d="M80 12L146 48L80 84L14 48Z" fill="#b4cdfb"/>
+    <path d="M14 48L80 84V151L14 115Z" fill="#5b8ff2"/>
+    <path d="M80 84L146 48V115L80 151Z" fill="#3468cb"/>
+    <path d="M41 33L106 69L125 58L60 22Z" fill="#122340"/>
+    <path d="M55 63L55 111L32 99L32 76Z" fill="#122340"/>
+    <path d="M102 99L127 85V106L102 120Z" fill="#e7efff"/>
+  </g>
+</svg>

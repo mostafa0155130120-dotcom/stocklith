@@ -1,3 +1,11 @@
+# Product branding — Stocklith (30 December 2026)
+
+Mostafa selected **Stocklith** as the independent product name, with a blue modular inventory-cube mark. The shop's name is not the product name. The former repository was `mostafa0155130120-dotcom/malek-al-yabany`; the requested new slug is `stocklith`. Resolve the current GitHub name and latest main before resuming; preserve existing local WIP and do not force-push. Dot updated the README, favicon/PWA icon and visible browser titles, package metadata, and this handoff. The former repository's Git history is preserved.
+
+**Compatibility:** do not rename technical IDs or data directories merely for branding. Keep `malek-v1` activation/product identifiers, `MalekInventoryV3` install folder, backup formats, existing draft/pairing/cache keys and database schemas compatible. Existing `shop.json` names/logos and actual shop data must remain untouched. Make the blank-install shop-name default neutral only in a reviewed application change. The internal assistant may continue to be called الملك until a separately approved redesign; no need to rework AI logic for the product name. No shop install or new installer was applied by Dot.
+
+---
+
 # Current handoff — interrupted V3.3 candidate / repository cleanup
 
 **Do not restart the project or reread the whole chat.** The last verified published V3.2 was `3756bce0959383dc7ece7df9400ecf783dff8389`. Codex made local structural commit `6faf88b9b61bdcf194685127872f931802da1bb4`, then ran out of credits before completing follow-up feature work. Dot preserved the original working tree unchanged, copied the tracked and non-ignored source files into a separate clone, and continued repository organisation on `dot/repo-cleanup-v32`. The branch contains the interrupted Codex source changes plus Dot's repo-only changes; it is a candidate, not an approved release. Use this branch and compare against the original local working tree before resuming. Do not overwrite either uncommitted originals or shop data.
