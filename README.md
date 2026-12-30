@@ -93,7 +93,7 @@ See the [developer setup guide](docs/DEVELOPMENT.md) for the complete local runt
 
 ## Release status
 
-**Development preview, not a production release.** The latest development report records 340 catalogue inclusion checks, 205 browser dialogue turns and two isolated test shops. Synthetic invoice evaluation achieved 10/10 fully numeric documents on desktop and 3/10 on a mobile browser simulation. These are not scores on real supplier photos or physical phones.
+**Development preview, not a production release.** The latest development report records 340 catalogue inclusion checks, 205 browser dialogue turns and two isolated test shops. Synthetic invoice evaluation achieved 10/10 fully numeric documents on desktop and 3/10 on a mobile browser simulation. An independent unseen synthetic Arabic JPEG failed full extraction on both platforms. These are not scores on real supplier photos or physical phones; see the test evidence for remaining dialogue and OCR regressions.
 
 Remaining gates include unseen real invoices, independent language understanding and model evaluation, physical Android/iOS pairing and offline OCR, cold recovery from a lost computer, interrupted database migration, and clean Windows installation. Same-install backup seals authenticate archives; they do not encrypt exported data. Shop records, credentials, model weights and signing keys are not committed.
 

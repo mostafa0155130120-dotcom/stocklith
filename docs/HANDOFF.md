@@ -1,5 +1,10 @@
 # Stocklith development checkpoint • dev/shop-boundaries
 
+## Independent QA checkpoint (30 December 2026)
+
+Dot independently rebuilt `7be343c` and reran the isolated two-shop, transaction, catalogue, browser and invoice suites; see the independent section of [TESTS.md](TESTS.md). Two high-priority hidden failures remain: attached Egyptian vehicle prepositions can drop fitment and show an incompatible vehicle as a match; pronoun+time price follow-ups can lose context. New three-line Arabic JPEG also failed full numeric extraction on both desktop and offline mobile browser, despite the existing 10/10 desktop fixture score. Prioritize these generalized fixes and real-phone/real-invoice holdout evaluation, not hard-coded examples. No real shop data was changed. Continue from the current GitHub main and preserve original local WIP; this is a development checkpoint, not a customer release. Do not rerun the full conversation.
+
+
 Started from 00826f1 in a separate checkout. Read [current QA evidence](TESTS.md), [shop lifecycle](SHOP_LIFECYCLE.md) and [product roadmap](PRODUCT_ROADMAP.md) before older notes. This branch is for review. No customer deployment.
 
 ## Installation and identity
