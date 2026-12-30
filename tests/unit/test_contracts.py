@@ -50,6 +50,15 @@ class BuildManifest(unittest.TestCase):
         for source in MODULES:
             self.assertTrue((ROOT / "backend" / source).is_file(), source)
 
+    def test_built_web_matches_signed_payload(self):
+        web = ROOT / "dist/web"
+        if not web.exists():
+            self.skipTest("build web assets first")
+        self.assertEqual(
+            {p.relative_to(ROOT / "dist").as_posix() for p in web.rglob("*") if p.is_file()},
+            {name for name in FILES if name.startswith("web/")},
+        )
+
     def test_customer_requires_explicit_development_marker(self):
         self.assertEqual(customer_code("DEVELOPMENT = True"), "DEVELOPMENT = False")
         with self.assertRaises(ValueError):

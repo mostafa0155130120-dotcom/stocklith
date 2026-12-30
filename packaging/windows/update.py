@@ -7,6 +7,7 @@ root = Path.cwd()
 sys.path[:0] = [str(root / "runtime" / n) for n in ("main", "lib", "extra")]
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from release_files import FILES as names, customer_code
 
 
@@ -65,6 +66,11 @@ def restore(record):
     if d.parent != backup or not (d / "missing").is_file():
         raise ValueError("backup")
     missing = (d / "missing").read_text().split()
+    # Preflight the whole recovery set before replacing the first file.
+    if not set(missing).issubset(names) or any(
+        not (d / k).is_file() for k in names if k not in missing
+    ):
+        raise ValueError("Incomplete backup or incompatible updater version")
     for k in names:
         if k in missing:
             Path(k).unlink(missing_ok=True)
