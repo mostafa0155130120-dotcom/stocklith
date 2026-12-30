@@ -39,6 +39,22 @@ def deny(error, function, *args):
     raise AssertionError(function.__name__)
 
 
+# Legacy validation is separate from archive authentication.
+from fastapi import HTTPException
+
+sample = dict(
+    id=1, unit=1.25, before=dict(id=7, qty=5), after=dict(id=7, qty=3), settledQty=2, lineTotal=2.5
+)
+recovery.guard.verify_postings([sample])
+for patch in (
+    dict(unit=-1),
+    dict(lineTotal=2),
+    dict(settledQty=1),
+    dict(undoOf=25),
+    dict(unit="1.25"),
+):
+    deny(HTTPException, recovery.guard.verify_postings, [dict(sample, **patch)])
+
 post("login", {"password": os.environ["QA_ADMIN"]})
 secret = "عبارة آمنة " + secrets.token_urlsafe(30)
 kit = post("recovery", {"phrase": secret})

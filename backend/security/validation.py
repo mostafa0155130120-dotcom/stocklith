@@ -195,6 +195,41 @@ def snap(s):
         return gzip.compress(s.pack(d).encode())
 
 
+def verify_postings(logs):
+    """Validate numeric snapshots and reversal references without filling legacy gaps."""
+    from decimal import Decimal
+
+    by_id = {row["id"]: row for row in logs}
+    seen = set()
+    for row in logs:
+        unit = row.get("unit")
+        if unit is not None:
+            price(unit)
+        for key in ("occurredAt", "syncedAt"):
+            stamp = row.get(key)
+            if stamp is not None:
+                check(isinstance(stamp, str))
+                datetime.datetime.fromisoformat(stamp)
+        if row.get("undoOf") is not None:
+            link = row["undoOf"]
+            check(type(link) is int and link in by_id and link < row["id"] and link not in seen)
+            original = by_id[link]
+            check(not original.get("undoOf") and original["after"]["id"] == row["after"]["id"])
+            seen.add(link)
+        before = (row.get("before") or {}).get("qty")
+        after = row["after"].get("qty")
+        for qty in (before, after):
+            check(qty is None or type(qty) is int and qty >= 0)
+        if "lineTotal" in row or "settledQty" in row:
+            check(before is not None and after is not None and unit is not None)
+            n = abs(after - before)
+            if "settledQty" in row:
+                check(type(row["settledQty"]) is int and row["settledQty"] == n)
+            if "lineTotal" in row:
+                value = row["lineTotal"]
+                check(type(value) in (int, float) and value == float(Decimal(str(unit)) * n))
+
+
 def verify(d):
     check(
         isinstance(d, dict)
@@ -223,7 +258,14 @@ def verify(d):
                 or re.fullmatch("data:image/(jpeg|png|webp);base64,[a-zA-Z0-9+/=]+", p["logo"])
             )
         )
+    for table in ("part", "log", "chat", "bill"):
+        keys = [r["id"] for r in d[table]]
+        check(all(type(i) is int and i > 0 for i in keys) and len(set(keys)) == len(keys))
+    verify_postings(d["log"])
     for x in d["part"]:
+        check("qty" in x and "price" in x)
+        check(x["qty"] is None or type(x["qty"]) is int and x["qty"] >= 0)
+        check(x["price"] is None or type(x["price"]) in (float, int) and 0 <= x["price"] < 1e10)
         check(type(x["id"]) == int and x["id"] > 0 and type(x["rev"]) == int and x["rev"] >= 0)
         for k in ("code", "name", "brand", "cat", "sub"):
             check(isinstance(x.get(k), str))
@@ -239,6 +281,8 @@ def verify(d):
     for e in d["chat"]:
         check(isinstance(e.get("text"), str) and isinstance(e.get("answer"), str))
     for e in d["bill"]:
+        adjustment = e.get("adjustment", 0)
+        check(type(adjustment) in (int, float) and abs(adjustment) < 1e15)
         check(
             isinstance(e["supplier"], str)
             and e["supplier"].strip()
