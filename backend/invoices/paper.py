@@ -229,7 +229,10 @@ def printed_numbers(image, *, threshold=0.10, latin=False):
                 i = diff.argmin()
                 char = labels[i]
                 if (
-                    diff[i] > threshold
+                    (
+                        diff[i] > threshold
+                        and not (char == "-" and m.shape[1] >= 2 * m.shape[0] and diff[i] < 0.22)
+                    )
                     or (char in "٠٫٬" and m.shape[0] > h * 0.55)
                     or (char in "١٢٣٤٥٦٧٨٩" and m.shape[0] < h * 0.36)
                 ):
