@@ -37,17 +37,42 @@ def register_invoice_routes(app: FastAPI, shop) -> None:
         wb = openpyxl.Workbook()
         ws = wb.active
         ws.sheet_view.rightToLeft = True
-        ws.append(["الصنف", "الكود", "النوع", "الرصيد", "حد التنبيه", "كمية مقترحة"])
-        missing = inventory_service.shortages(parts)
+        ws.append(
+            [
+                "الصنف",
+                "الكود",
+                "النوع",
+                "الرصيد",
+                "حد التنبيه",
+                "كمية مقترحة",
+                "عدد الأنواع",
+                "المجموعة",
+                "مطلوب بعينه",
+            ]
+        )
+        with lock:
+            snapshot = dict(parts)
+            missing = inventory_service.shortage_plan(snapshot)
         row = 1
-        for x in list(parts.values()):
-            minimum = x.get("minimum", 0)
+        for x in snapshot.values():
             if x["id"] in missing:
+                detail = missing[x["id"]]
+                pooled = detail["members"] > 1
                 ws.append(
-                    [x["name"], x["code"], x["brand"], x["qty"], minimum, minimum + 1 - x["qty"]]
+                    [
+                        x["name"],
+                        x["code"],
+                        "بدائل مؤكدة" if pooled else x["brand"],
+                        detail["total"],
+                        detail["threshold"],
+                        detail["order"],
+                        detail["members"],
+                        detail["family"],
+                        "نعم" if detail["specific"] else "لا",
+                    ]
                 )
                 row += 1
-                for col in (1, 2, 3):
+                for col in (1, 2, 3, 8):
                     ws.cell(row, col).data_type = "s"
         ws.column_dimensions["A"].width = 55
         for key in "BCDEF":

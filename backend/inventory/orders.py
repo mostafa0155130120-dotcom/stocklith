@@ -292,7 +292,7 @@ class Orders:
             lines=changes,
         )
 
-    def commit(self, ticket):
+    def commit(self, ticket, *, journal=None):
         s = self.s
         with s.lock:
             pending = self.pending.get(ticket)
@@ -336,6 +336,9 @@ class Orders:
                         digest=batch["digest"],
                         unit=change.get("unit"),
                     )
+                    if journal:
+                        e.update(journal)
+                        e["lineTotal"] = float(Decimal(str(e["unit"])) * change["n"])
                     s.put("log", e)
                     events.append(e)
                 if batch["key"]:

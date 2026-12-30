@@ -249,6 +249,11 @@ function App() {
       document.documentElement.style.setProperty("--shop", i.shop.color);
       K(false);
       if (first) {
+        topic.current =
+          sessionStorage.getItem("topic:" + i.draftId) ||
+          i.chats.at(-1)?.thread ||
+          crypto.randomUUID();
+        sessionStorage.setItem("topic:" + i.draftId, topic.current);
         const saved = i.chats.filter((x) => x.thread === topic.current);
         M(saved);
         context.current = saved.at(-1)?.ids || [];
@@ -305,6 +310,8 @@ function App() {
     }
   }, [busy, tab]);
   function go(t, f = {}) {
+    N("");
+    UE(null);
     T(t);
     F(t === 3 ? { mode: "ناقص" } : f);
     D(null);
@@ -330,10 +337,19 @@ function App() {
     S(true);
     try {
       let e = await api("change", { id: x?.id, rev: x?.rev, op, ...data });
-      if (info.role === "manager") UE(e);
+      if (info.role === "manager") UE(op === "مفضلة" ? null : e);
       D(null);
       notify(
-        "تم " + op + " • " + e.after.name + " • الرصيد " + (e.after.qty ?? "؟"),
+        op === "مفضلة"
+          ? e.after.fav
+            ? "اتضاف للمفضلة"
+            : "اتشال من المفضلة"
+          : "تم " +
+              op +
+              " • " +
+              e.after.name +
+              " • الرصيد " +
+              (e.after.qty ?? "؟"),
       );
       context.current = [e.after.id];
       approval.current = null;
@@ -367,7 +383,6 @@ function App() {
       crypto.randomUUID?.() ||
       String(Math.random()),
   );
-  sessionStorage.setItem("malekTopic", topic.current);
   async function ask(text) {
     if (lockSend.current) return;
     if (busy || !text.trim()) return;
@@ -1402,12 +1417,77 @@ function App() {
             <div className="flex chatHead">
               <Crown />
               <b>المَلِك</b>
+              <select
+                aria-label="المحادثات"
+                style={{ maxWidth: 160 }}
+                value={topic.current}
+                onFocus={() => refresh()}
+                onChange={(e) => {
+                  topic.current = e.target.value;
+                  sessionStorage.setItem(
+                    "topic:" + info.draftId,
+                    topic.current,
+                  );
+                  const saved = info.chats.filter(
+                    (x) => x.thread === topic.current,
+                  );
+                  M(saved);
+                  context.current = saved.at(-1)?.ids || [];
+                  approval.current = null;
+                }}
+                disabled={busy}
+              >
+                <option value="" disabled>
+                  المحادثات
+                </option>
+                {[
+                  ...new Map(
+                    info.chats.map((x) => [x.thread, x.text]),
+                  ).entries(),
+                ]
+                  .reverse()
+                  .map(([id, text]) => (
+                    <option key={id} value={id}>
+                      {text.slice(0, 36)}
+                    </option>
+                  ))}
+              </select>
+              {messages.length > 0 && !mobile && (
+                <button
+                  disabled={busy}
+                  onClick={async () => {
+                    if (!confirm("حذف المحادثة دي من الحساب؟")) return;
+                    try {
+                      await api("chat/delete", {
+                        thread: topic.current,
+                        confirm: true,
+                      });
+                      topic.current = crypto.randomUUID();
+                      sessionStorage.setItem(
+                        "topic:" + info.draftId,
+                        topic.current,
+                      );
+                      M([]);
+                      context.current = [];
+                      approval.current = null;
+                      await refresh();
+                    } catch (e) {
+                      notify(e.message);
+                    }
+                  }}
+                >
+                  حذف
+                </button>
+              )}
               <button
                 onClick={() => {
                   M([]);
                   topic.current =
                     crypto.randomUUID?.() || String(Math.random());
-                  sessionStorage.setItem("malekTopic", topic.current);
+                  sessionStorage.setItem(
+                    "topic:" + info.draftId,
+                    topic.current,
+                  );
                   context.current = [];
                   approval.current = null;
                 }}

@@ -26,6 +26,12 @@ export function PartCard({ x, info, saving, open, save, onChange, money }) {
       <span className={"pill " + (!x.qty ? "empty" : x.qty < 3 ? "low" : "")}>
         {x.qty == null ? "مراجعة" : x.qty === 0 ? "نفد" : x.qty + " متاح"}
       </span>
+      {x.need && (
+        <small>
+          رصيد المجموعة {x.need.total} • حد {x.need.threshold} • اطلب{" "}
+          {x.need.order}
+        </small>
+      )}
       <div className="flex adjust">
         <button
           aria-label="زيادة واحدة"

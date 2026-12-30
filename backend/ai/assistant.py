@@ -22,6 +22,7 @@ class Assistant:
             row = dict(
                 thread=s.brain.thread.get(),
                 session=s.brain.owner.get(),
+                account=s.notebook_id(),
                 id=max(s.chats, default=0) + 1,
                 text=text,
                 answer=answer,

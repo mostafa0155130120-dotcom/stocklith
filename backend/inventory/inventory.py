@@ -46,22 +46,34 @@ lex = Lex()
 from catalog_search import origin
 
 
-def shortages(parts):
+def shortage_plan(parts):
+    """A required variant has its own reorder point and cannot cover the pool."""
     groups = defaultdict(list)
     for x in parts.values():
         if not x.get("archived"):
-            groups[x.get("family") or x["id"]].append(x)
-    missing = set()
+            key = x["id"] if x.get("specific") else x.get("family") or x["id"]
+            groups[key].append(x)
+    plan = {}
     for rows in groups.values():
-        for x in rows:
-            if x.get("specific") and x["qty"] is not None and x["qty"] <= x.get("minimum", 0):
-                missing.add(x["id"])
-        if any(x["qty"] is None for x in rows):
+        if any(x.get("qty") is None for x in rows):
             continue
-        pooled = [x for x in rows if not x.get("specific")]
-        if pooled and sum(x["qty"] for x in rows) <= max(x.get("minimum", 0) for x in pooled):
-            missing.add(pooled[0]["id"])
-    return missing
+        threshold = max(x.get("minimum", 0) for x in rows)
+        total = sum(x["qty"] for x in rows)
+        if total <= threshold:
+            representative = min(x["id"] for x in rows)
+            plan[representative] = dict(
+                total=total,
+                threshold=threshold,
+                order=threshold + 1 - total,
+                members=len(rows),
+                family=rows[0].get("family", ""),
+                specific=bool(rows[0].get("specific")),
+            )
+    return plan
+
+
+def shortages(parts):
+    return set(shortage_plan(parts))
 
 
 def route(s, b):
@@ -496,6 +508,83 @@ def accept(s, b):
         return True
 
 
+def post_field_order(s, event, journal):
+    """Apply a reviewed field basket through the normal order transaction."""
+    from decimal import Decimal
+
+    kind = event["op"]
+    lines = []
+    amount = Decimal(0)
+    for line in event["lines"]:
+        part = s.parts.get(line["id"])
+        s.require(
+            part and not part.get("archived") and line["rev"] == part["rev"],
+            "اتغير الرصيد أو السعر، راجع كل البنود",
+        )
+        if kind == "بيع":
+            s.require(line["unit"] == part.get("price"), "سعر البيع اتغير")
+        amount += Decimal(str(line["unit"])) * line["n"]
+        lines.append(
+            dict(id=line["id"], rev=line["rev"], qty=line["n"], cost=line["unit"], reviewed=True)
+        )
+    s.require(amount == Decimal(str(event["amount"])), "إجمالي العملية مختلف")
+    data = dict(kind=kind, lines=lines, declared=float(amount))
+    if kind == "توريد":
+        data.update(supplier=event["supplier"], number=event["number"], date=event["date"])
+    if kind == "مرتجع":
+        data["sale"] = event["sale"]
+    proposal = s.orders_api.prepare(data)
+    if any(
+        row["unit"] != original["unit"] for row, original in zip(proposal["lines"], event["lines"])
+    ):
+        s.orders_api.pending.pop(proposal["ticket"], None)
+        raise HTTPException(400, "راجع سعر البيع الأصلي")
+    first = max(s.logs, default=0) + 1
+    s.orders_api.commit(proposal["ticket"], journal=journal)
+    return s.logs[first]
+
+
+def field_order(s, row, role):
+    kind = row["op"]
+    s.require(role == "manager" or role == "seller" and kind == "بيع", "راجع صلاحية الحركة")
+    lines = row.get("lines")
+    s.require(
+        isinstance(lines, list)
+        and 1 <= len(lines) <= 100
+        and row.get("confirmed") is True
+        and row.get("occurredAt"),
+        "راجع البنود وأكد العملية",
+    )
+    for x in lines:
+        s.require(
+            isinstance(x, dict)
+            and all(type(x.get(k)) is int for k in ("id", "rev", "n"))
+            and 0 < x["n"] < 10**9
+            and type(x.get("unit")) in (float, int)
+            and 0 < x["unit"] < 10**10,
+            "راجع السعر والكمية",
+        )
+    s.require(
+        type(row.get("amount")) in (float, int) and 0 < row["amount"] < 10**15, "راجع الإجمالي"
+    )
+    event = dict(
+        op=kind,
+        lines=[{k: x[k] for k in ("id", "rev", "n", "unit")} for x in lines],
+        amount=row["amount"],
+    )
+    if kind == "توريد":
+        for k in ("supplier", "number", "date"):
+            s.require(
+                isinstance(row.get(k), str) and 0 < len(row[k].strip()) <= 120,
+                "سجل المورد والمرجع والتاريخ",
+            )
+            event[k] = row[k].strip()
+    if kind == "مرتجع":
+        s.require(type(row.get("sale")) is int and row["sale"] > 0, "اختار بيع أصلي")
+        event["sale"] = row["sale"]
+    return event
+
+
 def routes(app, s):
     @app.get("/api/trust-root")
     def trust():
@@ -741,7 +830,10 @@ def routes(app, s):
                 "النسخة مختلفة، راجع المحل",
             )
             s.require(len(events) <= 100, "ابعت دفعة أصغر")
-            saved = {e.get("uuid"): e for e in s.logs.values() if e.get("uuid")}
+            saved = {}
+            for event in s.logs.values():
+                if event.get("uuid"):
+                    saved.setdefault(event["uuid"], event)
             pending = []
             seen = {uid: e["request"] for uid, e in saved.items()}
             for row in events:
@@ -749,20 +841,27 @@ def routes(app, s):
                 s.require(str(uuid.UUID(uid)) == uid, "معرف غير صالح")
                 clean = {k: row[k] for k in ("id", "rev", "op", "n", "price", "unit") if k in row}
                 op = clean.get("op")
-                s.require(
-                    (role == "manager" and op in ("زيادة", "خصم", "سعر", "جرد"))
-                    or (role == "seller" and op == "خصم"),
-                    "الصلاحية لا تسمح",
-                )
-                if op != "سعر":
-                    clean.pop("price", None)
-                if op != "زيادة":
-                    clean.pop("unit", None)
-                if "unit" in clean:
+                if op in ("بيع", "توريد", "مرتجع"):
+                    clean = field_order(s, row, role)
+                else:
                     s.require(
-                        type(clean["unit"]) in (int, float) and 0 < clean["unit"] < 1e10,
-                        "سعر الشراء غير صالح",
+                        (role == "manager" and op in ("زيادة", "خصم", "سعر", "جرد"))
+                        or (role == "seller" and op == "خصم"),
+                        "الصلاحية لا تسمح",
                     )
+                    s.require(
+                        type(clean.get("id")) is int and type(clean.get("rev")) is int,
+                        "راجع رقم الصنف",
+                    )
+                    if op != "سعر":
+                        clean.pop("price", None)
+                    if op != "زيادة":
+                        clean.pop("unit", None)
+                    if "unit" in clean:
+                        s.require(
+                            type(clean["unit"]) in (int, float) and 0 < clean["unit"] < 1e10,
+                            "سعر الشراء غير صالح",
+                        )
                 digest = hashlib.sha256(json.dumps(clean, sort_keys=True).encode()).hexdigest()
                 occurred = row.get("occurredAt")
                 if occurred:
@@ -783,9 +882,23 @@ def routes(app, s):
                     s.require(saved[uid]["request"] == digest, "العملية مختلفة بنفس الرقم")
                     ack.append(uid)
                     continue
+                affected = {line["id"] for line in clean.get("lines", [clean])}
                 try:
+                    s.require(not affected.intersection(blocked), "راجع الحركة السابقة لنفس الصنف")
+                    if "lines" in clean:
+                        now = datetime.datetime.now(guard.cairo)
+                        journal = dict(
+                            uuid=uid,
+                            request=digest,
+                            occurredAt=occurred,
+                            syncedAt=now.isoformat(timespec="seconds"),
+                            clockWarning=datetime.datetime.fromisoformat(occurred)
+                            > now + datetime.timedelta(minutes=5),
+                        )
+                        saved[uid] = post_field_order(s, clean, journal)
+                        ack.append(uid)
+                        continue
                     with s.db.transaction():
-                        s.require(clean.get("id") not in blocked, "راجع الحركة السابقة لنفس الصنف")
                         e = s.write_change(clean)
                         e.update(
                             uuid=uid,
@@ -809,7 +922,7 @@ def routes(app, s):
                     saved[uid] = e
                     ack.append(uid)
                 except HTTPException as ex:
-                    blocked.add(clean.get("id"))
+                    blocked.update(affected)
                     errors.append(dict(uuid=uid, error=ex.detail))
                     continue
                 except (KeyError, ValueError, TypeError):
@@ -826,6 +939,7 @@ def routes(app, s):
                 shop=shop,
                 role=s.access.get(),
                 ack=ack,
+                receipts={uid: saved[uid]["id"] for uid in ack},
                 errors=errors,
                 cursor=cursor,
                 full=full,
@@ -839,6 +953,10 @@ def routes(app, s):
                             "origin",
                             "code",
                             "vehicle",
+                            "model",
+                            "years",
+                            "alias",
+                            "fits",
                             "price",
                             "qty",
                             "rev",
