@@ -1,3 +1,14 @@
+# 3.2 isolated candidate
+
+Use the trusted source update31.py from this revision, also delivered as update32.py, with Malek32.zip. The 3.1 procedure below applies with these two filenames replaced. Never apply to the developer app. No SQL schema change. New event properties are additive. The archive includes 19 allowlisted code and web files. Changed archive bytes were rejected. Apply and code rollback tested on a copy of the customer installation, retaining a data sentinel written after update. This is not a crash or database migration test.
+
+- Customer setup SHA-256 ACDA127FB58F45C1C1112995E67598AC461DF691F7EEDA7E8835A1DF2A7B5FB3
+- Update archive SHA-256 4092C5F1303CFD600071E85A888200BC1D23F91FE5DAF57D85524F9DE8528C48
+
+Standalone installer extracted on the development host. Activation locked, catalogue empty. File set compared against 3.1 including fonts and notices. Signed patch contents matched installer. Windows Authenticode status NotSigned. Do not distribute commercially until outstanding reviews are complete.
+
+---
+
 # 3.1 customer maintenance
 
 The standalone setup targets an empty customer directory. Verify its separate SHA-256 against a trusted copy. Authenticode is still outstanding. The installer is distinct from the small Ed25519-signed code archive.

@@ -1,3 +1,17 @@
+# 3.2 review checkpoint
+
+Follow-up from 081e160. Backend 4c980c2. UI and OCR ce03214. Tests and packaging c19eb84. Final field reader and docs follow these commits. Shop app and database untouched. Do not run QA against customer storage. Runtime is unchanged and the local LLM was not switched.
+
+## Priorities for independent review
+
+1. Physical Android and iOS over trusted LAN, changing IP and airplane mode, low memory, actual supplier images, HEIC, perspective and shadows. Review high-confidence wrong glyphs. Printed second pass assumes separated glyphs, Windows fonts on desktop and clean columns. Phone suggestions are text-derived with arithmetic hints. No calibrated per-field confidence. Confirm split-page totals by hand. No independent 200-image corpus.
+2. Expand human holdout for ambiguous short codes, makes versus models, reverse-order code text, quantities, multi-item commands and price history. Current history response reports the last recorded change. No full historical price reconstruction. Compare large models only if available and permitted.
+3. Review actual alternatives and category suggestions. No catalogue-wide recategorization, compatibility guesses or merges. Import flags collisions but permits reviewing unaffected rows.
+4. Validate cross-store browser profiles, delegated access and an actual cold disaster restore. Draft keys scope automatic loading, not encryption against a person controlling the browser. Legacy drafts are not auto-migrated. Check recovery of inbox, browser drafts, certificates, accounts and pairing separately. Test interruption during update and genuine database migration before shipping.
+5. Independent Windows signing, license and dependency audit still pending. No claim of release readiness.
+
+---
+
 # V3.1 acceptance checkpoint
 
 Start at e5ffdbb plus documentation. The application changes are 2d39aa4 and ecdcdd9 after 278b60f and c5f0a45. See TESTS.md for exact test scope. No production cutover. Keep V3 and V2 separate. Preserve the existing current-user encrypted snapshot and original code. An earlier isolated restoration compared 11,859 rows before QA cleanup. Take a fresh verified snapshot before any future deployment.
