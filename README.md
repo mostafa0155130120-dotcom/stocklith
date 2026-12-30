@@ -1,51 +1,92 @@
+<div align="center">
+
+<img src="frontend/public/icon.svg" alt="Malek AI" width="88" />
+
 # Malek AI | ملك الياباني
 
-**Offline-first inventory and AI assistant for Egyptian auto-parts shops.**
+**AI-powered, offline-first inventory management for auto-parts shops.**
 
-Malek brings catalogue search, daily shop transactions and supplier invoice review into a single Arabic workspace. It runs locally on Windows and keeps shop data on the owner's device.
+نظام ذكي لإدارة محلات قطع الغيار: ابحث، بيع، سجل فواتيرك وتابع المخزون من الكمبيوتر والموبايل.
 
-> Development candidate — not approved for commercial deployment. Real supplier invoices, physical Android/iOS devices and independent installer/security validation remain release gates.
+![Windows](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square&logo=windows)
+![Offline](https://img.shields.io/badge/Offline-first-08786E?style=flat-square)
+![Arabic](https://img.shields.io/badge/Arabic-RTL-08786E?style=flat-square)
+![Status](https://img.shields.io/badge/Status-Development%20Preview-D97706?style=flat-square)
+
+[Features](#features) · [How it works](#how-it-works) · [Architecture](#architecture) · [Developer setup](docs/DEVELOPMENT.md)
+
+</div>
+
+## What is Malek AI?
+
+Malek replaces scattered spreadsheets and manual stock checks with one Arabic workspace built for the daily needs of an Egyptian spare-parts shop. The owner can find a part by name or code, ask the AI about stock and prices, review supplier invoices, and manage daily sales — without depending on the internet.
+
+> **“عندك فانوس خلفي هايس 2010؟ طب الياباني بكام؟”**  
+> Malek searches the shop's catalogue and retrieves recorded options, prices and availability. Stock changes require explicit confirmation.
 
 ## Features
 
-- **Inventory:** search by name, part code, vehicle, year and origin; track stock, prices, confirmed alternatives and shortages.
-- **Malek assistant:** Egyptian Arabic queries, contextual catalogue retrieval, price/stock comparisons and confirmed transactional actions.
-- **Invoices and sales:** supplier image/PDF review, purchases, quick sales, returns, stock counts, price changes and audit exports.
-- **Mobile field journal:** local pairing, offline drafts and queued movements with conflict-aware LAN synchronisation.
-- **Data control:** Excel/CSV import and export, roles, backup/restore and signed update tooling.
+| | Feature | What it does |
+|:--:|---|---|
+| 🔎 | **Smart catalogue search** | Find parts by name, code, vehicle, year and origin. |
+| 🤖 | **Malek AI assistant** | Ask in Egyptian Arabic, compare options, and review proposed stock actions. |
+| 🧾 | **Invoice OCR** | Read supplier images and PDFs, match items, and review quantities and prices before approval. |
+| 🛒 | **Shop operations** | Record sales, purchases, returns, stock counts and price changes. |
+| 📱 | **Offline mobile journal** | Save drafts and queue movements away from the shop; sync over a trusted local network. |
+| 📊 | **Inventory & reporting** | Track shortages, confirmed alternatives and movement history; import or export spreadsheets. |
+| 🔐 | **Local data control** | Employee roles, device pairing, backups and signed update tooling. |
 
-## Architecture
+## How it works
 
 ```mermaid
 flowchart LR
-    Desktop["Windows desktop / React"] --> API["Local FastAPI"]
-    Phone["Mobile offline journal"] -->|Trusted LAN sync| API
-    API --> Inventory["Inventory & transactions"]
-    API --> Assistant["Catalogue retrieval & Malek"]
-    API --> Invoice["Invoice review & OCR"]
-    Inventory --> DB[("Local PostgreSQL")]
-    Assistant --> DB
-    Assistant --> Model["Qwen 3.5 4B / Ollama"]
-    Invoice --> OCR["Tesseract OCR"]
-    Invoice --> Inventory
+    A["Import catalogue<br/>Excel / CSV"] --> B["Search parts<br/>or ask Malek"]
+    B --> C["Sale, purchase<br/>or invoice review"]
+    C --> D["Confirm transaction"]
+    D --> E["Update stock<br/>and audit history"]
+    M["Mobile journal<br/>offline"] -->|LAN sync| D
 ```
 
-**Stack:** Python · FastAPI · PostgreSQL · React · esbuild · Ollama/Qwen · ONNX multilingual retrieval · Tesseract · IndexedDB/Service Worker · Windows installer.
+## Architecture
 
-## Repository
+One local **modular monolith** — shop operations remain independent of the language model. The AI retrieves catalogued facts; validated transaction services control changes to inventory.
+
+```mermaid
+flowchart TB
+    subgraph Clients["User interfaces"]
+        D["Windows · React"]
+        M["Mobile · IndexedDB / PWA"]
+    end
+    D --> API["FastAPI · Local API"]
+    M -->|LAN sync| API
+    subgraph Core["Backend modules"]
+        API --> I["Inventory / Orders"]
+        API --> A["AI / Retrieval"]
+        API --> O["Invoice review / OCR"]
+    end
+    I --> DB[("PostgreSQL<br/>Local database")]
+    A --> DB
+    A --> L["Qwen 3.5 4B · Ollama<br/>Multilingual E5"]
+    O --> T["Tesseract OCR"]
+    O --> I
+```
+
+**Tech stack:** Python · FastAPI · PostgreSQL · React · Ollama / Qwen · ONNX · Tesseract · Service Worker
+
+## Project structure
 
 ```text
-backend/      API, AI, inventory, invoices, storage and security
-frontend/     React application, mobile journal and static assets
-packaging/    Windows installer, updater and publisher tooling
-scripts/      Development setup and build orchestration
-tests/        Unit, integration, browser and benchmark checks
-docs/         Architecture, shop guide, testing and release handoff
+backend/      API, AI, inventory, invoices, security and storage
+frontend/     React UI and offline mobile journal
+packaging/    Windows installer, updater and publisher utilities
+scripts/      Development setup and build
+tests/        Unit, integration, browser and benchmark tests
+docs/         Guides, test evidence and development handoff
 ```
 
 ## Getting started
 
-Windows x64, Python 3.14, Node.js 22 and Git are the development baseline.
+Development prerequisites: **Windows x64**, **Python 3.14**, **Node.js 22** and Git.
 
 ```powershell
 npm ci
@@ -53,10 +94,10 @@ npm run build
 npm test
 ```
 
-This assembles a **source-only staging build** in `dist/`; it does not install or modify a shop. See the [developer guide](docs/DEVELOPMENT.md) for local runtime provisioning, database isolation and the complete launch procedure.
+Build output is staged in `dist/`. For a complete local runtime, follow the [developer setup guide](docs/DEVELOPMENT.md). Never run development or integration tests against a shop's database.
 
 ## Documentation
 
-[Developer setup](docs/DEVELOPMENT.md) · [Architecture](docs/ARCHITECTURE.md) · [Shop guide (Arabic)](docs/SHOP.md) · [Testing](docs/TESTS.md) · [Release & distribution](docs/DISTRIBUTION.md) · [Current handoff](docs/HANDOFF.md)
+[Architecture](docs/ARCHITECTURE.md) · [Shop guide (Arabic)](docs/SHOP.md) · [Testing](docs/TESTS.md) · [Distribution](docs/DISTRIBUTION.md) · [Development handoff](docs/HANDOFF.md)
 
-Shop data, credentials, model weights, signing material and executable bundles are intentionally excluded from this private source repository. Distribution and third-party licence review remain pending.
+> **Development preview:** real supplier invoice accuracy, physical Android/iOS testing, clean Windows installation and licensing/security checks remain release gates. Shop records, credentials, model weights and signing keys are not included in this repository.
