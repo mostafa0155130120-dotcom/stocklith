@@ -12,6 +12,10 @@ Mostafa clarified at 17:17 Cairo that this is essential and **in addition to all
 
 Acceptance: create two disposable shops A/B with identical usernames, product codes and invoice numbers but different data; login/logout and switch contexts; demonstrate A cannot read/write B via UI, direct API, search, chat, exports, backups, stale sessions, offline drafts or phone sync (including revoke and reconnect). Verify fresh install setup, shop name/logo customization, employee role boundaries and data preservation in safe update/restore. Test actual offline device behavior when available; do not claim complete tenant isolation from UI-only testing.
 
+## Store-specific catalogue organisation (17:17 Cairo)
+
+Do not hardcode the current shop's catalogue taxonomy: other spare-parts shops may sell different brands, vehicles, product types, manufacturers and inventory families. On each store's independent import (Excel/CSV, multi-sheet), infer the column mapping and proposed categories/subcategories, vehicles, origins and normalized names from that store's own data, with a review/override flow for ambiguous entries. Keep raw source labels, codes, values and provenance; never invent missing fitment or merge unlike products. Allow each shop to add/edit its own categorisation and filters (including grouped origin where appropriate); no shared mutable taxonomy or cross-store learned aliases. Searching, invoice matching, stock shortages and the assistant must use the currently authenticated shop's catalogue and confirmed taxonomy. New rows should be searchable immediately. A blank install starts with no customer's data or private category/alias mappings. Regression: import two different synthetic shop workbooks with distinct schemas and vehicle/product types, verify different correct category trees, matching, search, import/export, manual correction and ownership isolation. Do not overwrite the existing catalogue of the original shop when introducing this capability.
+
 ---
 
 # Current handoff — interrupted V3.3 candidate / repository cleanup
