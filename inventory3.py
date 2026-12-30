@@ -2,6 +2,7 @@
 import math, re, csv, io, json, gzip, time, secrets, shutil, datetime, hashlib, uuid
 from collections import Counter,defaultdict
 import openpyxl
+import guard31 as guard
 from fastapi import HTTPException,Request
 from fastapi.responses import Response
 
@@ -110,10 +111,19 @@ def workbook(rows):
 
 def sheets(raw):
     if raw.startswith(b'PK'):
-        book=openpyxl.load_workbook(io.BytesIO(raw),read_only=True,data_only=True)
+        book=openpyxl.load_workbook(io.BytesIO(raw),read_only=True,data_only=False)
         for ws in book:
             ws.reset_dimensions()
-            yield ws.title,list(ws.values)
+            rows=[]
+            for cells in ws.iter_rows():
+                row=[]
+                for cell in cells:
+                    v=cell.value
+                    if cell.data_type=='f':raise HTTPException(400,'حوّل المعادلات لقيم قبل الاستيراد • '+ws.title+' '+cell.coordinate)
+                    if type(v)==int and re.fullmatch('0{2,}',cell.number_format or ''):v=str(v).zfill(len(cell.number_format))
+                    row.append(v)
+                rows.append(row)
+            yield ws.title,rows
         book.close()
     else:
         try:t=raw.decode('utf-8-sig')
@@ -128,6 +138,7 @@ def stage(s,mode,raw,maps=None):
     if mode=='restore':
         try:
             with gzip.open(io.BytesIO(raw)) as stream:payload=json.loads(stream.read(350000001))
+            guard.verify(payload)
             for k in ('part','log','chat','bill'):
                 rows=payload.get(k,[])
                 assert len({r['id'] for r in rows})==len(rows) and all(type(r['id'])==int for r in rows)
@@ -139,7 +150,7 @@ def stage(s,mode,raw,maps=None):
             s.pack(payload)
         except Exception:raise HTTPException(400,'نسخة غير صالحة')
         s.pending[token]=(now,s.version(),mode,payload,raw)
-        return dict(token=token,count=len(payload['part']),logs=len(payload.get('log',[])),restore=True)
+        return dict(token=token,count=len(payload['part']),logs=len(payload['log']),chats=len(payload['chat']),bills=len(payload['bill']),legacy='schema' not in payload,restore=True)
     labels={s.norm(n):k for k,v in headers.items() for n in v.split('|')}
     items=[];errors=[];meta=[];seen=set();dupes=0
     try:
@@ -153,7 +164,12 @@ def stage(s,mode,raw,maps=None):
             override=(maps or {}).get(title)
             if override:i=int(override['row'])-1
             mapping=override['mapping'] if override else {labels[s.norm(v)]:j for j,v in enumerate(rows[i]) if s.norm(v) in labels}
-            meta.append(dict(title=title,row=i+1,columns=[str(v or '') for v in rows[i]],mapping=mapping))
+            counts=Counter(labels[s.norm(v)] for v in rows[i] if s.norm(v) in labels)
+            ambiguous=[k for k,n in counts.items() if n>1 and (not override or k not in mapping)]
+            for k in ambiguous:mapping.pop(k,None)
+            meta.append(dict(ambiguous=ambiguous,title=title,row=i+1,columns=[str(v or '') for v in rows[i]],mapping=mapping))
+            if ambiguous or len(set(mapping.values()))!=len(mapping):
+                errors.append(title+' • عناوين مكررة. حدد العمود الصحيح وأعد المعاينة.');continue
             if 'name' not in mapping:errors.append(title+' • حدد عمود الاسم');continue
             for pos,row in enumerate(rows[i+1:],i+2):
                 if all(v is None or str(v).strip()=='' for v in row):continue
@@ -165,7 +181,7 @@ def stage(s,mode,raw,maps=None):
                 if not item['name']:errors.append(src+' • بدون اسم');continue
                 try:
                     for k in ('price','cost','qty'):
-                        n=float(item[k]) if item[k] else None
+                        n=guard.number(item[k]) if item[k] else None
                         if n!=None and (not 0<=n<1e9 or k=='qty' and not n.is_integer()):raise ValueError()
                         item[k]=int(n) if k=='qty' and n!=None else n
                 except ValueError:errors.append(src+' • راجع الأرقام');continue
@@ -183,6 +199,7 @@ def stage(s,mode,raw,maps=None):
                 else:
                     item.update(cat=item['cat'] or 'غير مصنف',sub=item['sub'] or 'أخرى',source=src,rev=0,review='راجع الرصيد أو السعر' if item['qty']==None or item['price']==None else '')
                     items.append(item)
+    except HTTPException:raise
     except Exception as e:raise HTTPException(400,'تعذرت قراءة الأعمدة أو الملف')
     s.pending[token]=(now,s.version(),mode,items,raw)
     return dict(token=token,count=len(items),skipped=dupes,errors=errors,meta=meta,updates=sum('id' in x for x in items),examples=items[:10]+[x for x in items[10:] if 'id' in x])
@@ -209,6 +226,8 @@ def accept(s,b):
                     s.put('part',row)
                     event+=1
                     s.put('log',dict(id=event,op='استيراد',before=s.parts.get(row['id']),after=row,time=datetime.datetime.now().isoformat(' ',timespec='seconds'),device=s.actor.get()))
+        if mode=='restore' and payload.get('shop'):
+            tmp=s.home/'shop-import.tmp';tmp.write_text(s.pack(payload['shop']),'utf8');tmp.replace(s.home/'shop.json')
         if mode=='restore':(s.home/'sync-store').write_text(secrets.token_hex(16))
         s.pending.clear();s.orders_api.pending.clear();s.assistant.pending.clear()
         s.reload()
@@ -229,6 +248,7 @@ def routes(app,s):
         folder=s.home/'invoices-inbox';folder.mkdir(exist_ok=True)
         dest=folder/(key+'.jpg')
         with s.lock:
+            if b.get('draft'):dest.with_suffix('.txt').write_text(str(b['draft'])[:3000],'utf8')
             if not dest.exists():
                 img=s.paper.render(raw)[0]
                 tmp=dest.with_suffix('.tmp')
@@ -237,6 +257,11 @@ def routes(app,s):
         return dict(id=key)
     @app.get('/api/received')
     def received():return sorted(p.stem for p in (s.home/'invoices-inbox').glob('*.jpg'))
+    @app.get('/api/draft/{key}')
+    def draft(key:str):
+        s.require(re.fullmatch('[0-9a-f]{64}',key),'رقم غير صالح')
+        path=s.home/'invoices-inbox'/(key+'.txt')
+        return dict(notes=path.read_text('utf8') if path.exists() else '')
     @app.get('/api/received/{key}')
     def receive(key:str):
         s.require(re.fullmatch('[0-9a-f]{64}',key),'رقم غير صالح')
@@ -255,15 +280,16 @@ def routes(app,s):
     def template():return workbook([[v.split('|')[0] for v in headers.values()]])
     @app.get('/api/report')
     def report(start:str='',end:str='',kind:str='',q:str='',cat:str='',origin:str='',mode:str='',inventory:int=0,brand:str='',vehicle:str='',sub:str='',max:str=''):
+        start=guard.date(start);end=guard.date(end)
         with s.lock:
             if inventory:
-                items=s.search(q,dict(cat=cat,origin=origin,mode=mode,brand=brand,vehicle=vehicle,sub=sub,max=max),len(s.parts))['items']
+                items=s.search(q,dict(cat=cat,origin=origin,mode=mode,brand=brand,vehicle=vehicle,sub=sub,max=max),len(s.parts) or 1)['items']
                 return workbook([[v.split('|')[0] for v in headers.values()]]+[[x.get(k) for k in headers] for x in items])
-            rows=[['التوقيت','المسؤول والجهاز','العملية','الصنف','الكود','الرصيد السابق','الرصيد الجديد','السعر السابق','السعر الجديد','الشراء السابق','الشراء الجديد']]
+            rows=[['وقت العملية','وقت الترحيل','تاريخ المستند','وقت التسجيل','المسؤول والجهاز','العملية','الصنف','الكود','الرصيد السابق','الرصيد الجديد','السعر السابق','السعر الجديد','الشراء السابق','الشراء الجديد']]
             for e in s.logs.values():
-                day=e['time'][:10];a=e.get('before') or {};x=e['after']
+                day=(e.get('occurredAt') or e['time'])[:10];a=e.get('before') or {};x=e['after']
                 if start and day<start or end and day>end or kind and kind not in (e.get('kind'),e['op']):continue
-                rows.append([e['time'],e.get('device'),e.get('kind') or e['op'],x['name'],x['code'],a.get('qty'),x['qty'],a.get('price'),x['price'],a.get('cost'),x.get('cost')])
+                rows.append([e.get('occurredAt') or (None if e.get('uuid') else e['time']),e.get('syncedAt'),e.get('documentDate'),e['time'],e.get('device'),e.get('kind') or e['op'],x['name'],x['code'],a.get('qty'),x['qty'],a.get('price'),x['price'],a.get('cost'),x.get('cost')])
         return workbook(rows)
     @app.post('/api/sync3')
     def sync(b:dict):
@@ -273,14 +299,31 @@ def routes(app,s):
             epoch=s.home/'sync-store'
             if not epoch.exists():epoch.write_text(secrets.token_hex(16))
             shop=epoch.read_text()
+            import hmac
+            def signed(d):
+                return hmac.new((s.home/'db.key').read_bytes(),json.dumps(d,sort_keys=True).encode(),hashlib.sha256).hexdigest()
+            grant=dict(mobile=s.brain.owner.get() in s.pairing.devices,shop=shop,role=role,device=s.brain.owner.get(),name=s.actor.get(),until=int(time.time())+7*86400)
+            grant['mac']=signed(grant)
+            received=b.get('grant')
+            if received:
+                s.require(isinstance(received,dict) and role=='manager','النقل اليدوي للمدير فقط')
+                mac=received.pop('mac','')
+                s.require(hmac.compare_digest(str(mac),signed(received)) and received['shop']==shop and received['until']>time.time(),'ملف الحركة غير موثوق أو انتهت صلاحيته')
+                if received['mobile']:
+                    device=s.pairing.devices.get(received['device'])
+                    s.require(device and device['until']>time.time() and device['role']==received['role'],'الجهاز اتفصل أو اتغيرت صلاحيته')
+                role=received['role']
+                s.actor.set('ملف • '+received['name'])
             since=int(b.get('since',0))
             events=b.get('events',[])
             s.require(not events or b.get('shop')==shop,'النسخة مختلفة، راجع المحل')
             s.require(len(events)<=100,'ابعت دفعة أصغر')
             saved={e.get('uuid'):e for e in s.logs.values() if e.get('uuid')}
+            pending=[]
+            seen={uid:e['request'] for uid,e in saved.items()}
             for row in events:
                 uid=str(row.get('uuid',''))
-                s.require(re.fullmatch('[a-f0-9-]{36}',uid),'معرف غير صالح')
+                s.require(str(uuid.UUID(uid))==uid,'معرف غير صالح')
                 clean={k:row[k] for k in ('id','rev','op','n','price','unit') if k in row}
                 op=clean.get('op')
                 s.require((role=='manager' and op in ('زيادة','خصم','سعر','جرد')) or (role=='seller' and op=='خصم'),'الصلاحية لا تسمح')
@@ -288,13 +331,24 @@ def routes(app,s):
                 if op!='زيادة':clean.pop('unit',None)
                 if 'unit' in clean:s.require(type(clean['unit']) in (int,float) and 0<clean['unit']<1e10,'سعر الشراء غير صالح')
                 digest=hashlib.sha256(json.dumps(clean,sort_keys=True).encode()).hexdigest()
+                occurred=row.get('occurredAt')
+                if occurred:
+                    from zoneinfo import ZoneInfo
+                    stamp=datetime.datetime.fromisoformat(occurred)
+                    s.require(stamp.tzinfo and 2000<=stamp.year<=2100,'راجع توقيت الحركة')
+                    occurred=stamp.astimezone(ZoneInfo('Africa/Cairo')).isoformat(timespec='seconds')
+                    digest=hashlib.sha256((digest+occurred).encode()).hexdigest()
+                s.require(uid not in seen or seen[uid]==digest,'العملية مختلفة بنفس الرقم')
+                seen[uid]=digest
+                pending.append((uid,clean,digest,occurred))
+            for uid,clean,digest,occurred in pending:
                 if uid in saved:
                     s.require(saved[uid]['request']==digest,'العملية مختلفة بنفس الرقم')
                     ack.append(uid);continue
                 try:
                     with s.db.transaction():
                         e=s.write_change(clean)
-                        e.update(uuid=uid,request=digest)
+                        e.update(uuid=uid,request=digest,occurredAt=occurred,syncedAt=datetime.datetime.now(guard.cairo).isoformat(timespec='seconds'))
                         s.put('log',e)
                     x=e['after'];s.logs[e['id']]=e;s.parts[x['id']]=x
                     s.index(x);saved[uid]=e;ack.append(uid)
@@ -304,4 +358,4 @@ def routes(app,s):
             cursor=max(s.logs,default=0)
             full=not since or since>cursor or b.get('shop')!=shop
             ids=list(s.parts) if full else sorted({e['after']['id'] for i,e in s.logs.items() if i>since})
-            return dict(shop=shop,role=role,ack=ack,errors=errors,cursor=cursor,full=full,items=[{k:s.parts[i].get(k) for k in ('id','name','brand','origin','code','vehicle','price','qty','rev','archived')} for i in ids if i in s.parts])
+            return dict(grant=grant,shop=shop,role=s.access.get(),ack=ack,errors=errors,cursor=cursor,full=full,items=[{k:s.parts[i].get(k) for k in ('id','name','brand','origin','code','vehicle','price','qty','rev','archived')} for i in ids if i in s.parts],origins={i:origin(s.parts[i]) for i in ids if i in s.parts})

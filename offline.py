@@ -34,8 +34,10 @@ def entitlement(home,activation=None):
         return dict(active=False,machine=machine())
 def launch(home,port):
     exe=engine/'ollama.exe'
+    gpu=Path(os.environ.get('LOCALAPPDATA',''))/'Programs/Ollama/ollama.exe'
+    if gpu.exists() and (gpu.parent/'lib/ollama/cuda_v12').is_dir() and not os.getenv('MALEK_CPU_ONLY'):exe=gpu
     if not exe.exists():return
-    env=dict(os.environ,OLLAMA_NO_CLOUD='1',OLLAMA_HOST=f'127.0.0.1:{port}',OLLAMA_MODELS=str(engine/'models'),OLLAMA_MAX_LOADED_MODELS='1',OLLAMA_NUM_PARALLEL='1',OLLAMA_KEEP_ALIVE='2m')
+    env=dict(os.environ,OLLAMA_NOPRUNE='1',OLLAMA_NO_CLOUD='1',OLLAMA_HOST=f'127.0.0.1:{port}',OLLAMA_MODELS=str((engine/'models').resolve()),OLLAMA_MAX_LOADED_MODELS='1',OLLAMA_NUM_PARALLEL='1',OLLAMA_KEEP_ALIVE='2m')
     with (home/'engine.log').open('ab') as log:
         return subprocess.Popen([exe,'serve'],cwd=engine,env=env,stdout=log,stderr=log,creationflags=subprocess.CREATE_NO_WINDOW)
 

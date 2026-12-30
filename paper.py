@@ -52,7 +52,7 @@ def parse(tsv):
         cells=line.split('\t')
         if len(cells)!=12 or cells[0]!='5':continue
         x,y,w,h=map(int,cells[6:10])
-        word=cells[-1].strip('\u200f\u200e ').translate(str.maketrans('٠١٢٣٤٥٦٧٨٩٫','0123456789.'))
+        word=cells[-1].strip('\u200f\u200e ').translate(str.maketrans('٠١٢٣٤٥٦٧٨٩٫٬','0123456789.,'))
         lines.setdefault(tuple(cells[1:5]),[]).append((x+w/2,y,y+h,word))
     headers={}
     rows=[]

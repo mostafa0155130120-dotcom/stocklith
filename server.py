@@ -64,6 +64,7 @@ def classify(x):
     hits=[(m.start(),i,g,w) for i,(g,w,r) in enumerate(rules) if (m:=r.search(title))]
     _,_,cat,sub=min(hits,default=(0,0,'غير مصنف','أخرى'))
     x.update(cat=cat,sub=sub)
+import guard31 as guard
 import brain31 as brain
 import catalogue, retrieval, mobile, assistant_local, inventory3 as v3
 import tempfile, wave
@@ -152,7 +153,7 @@ def init():
         semantic=None
     backup=home/('backup-'+str(datetime.date.today())+'.gz')
     if not backup.exists():backup.write_bytes(snapshot())
-def snapshot():return gzip.compress(pack({k:list(t.values()) for k,t in state.items() if k!='config'}).encode())
+def snapshot():return guard.snap(sys.modules[__name__])
 def require(ok,msg):
     if not ok:raise HTTPException(400,msg)
 def search(q,filters={},limit=25,offset=0,scope=None):
@@ -233,10 +234,11 @@ def ranked(q,filters={},limit=25,offset=0,scope=None):
     return dict(count=len(rows),items=[dict(parts[i],similar=inferred or score<100,semantic=inferred or i in semantic_ids) for score,i in rows[offset:offset+limit]])
 
 app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
-sessions=set()
+sessions=guard.Sessions()
 @app.middleware('http')
 async def auth(req,call):
-    brain.owner.set(hashlib.sha256(str(req.cookies.get('key') if req.scope['server'][1]==port else req.cookies.get('mobile')).encode()).hexdigest())
+    brain.owner.set(hashlib.sha256(str(req.cookies.get('malek31') if req.scope['server'][1]==port else req.cookies.get('mobile')).encode()).hexdigest())
+    if int(req.headers.get('content-length') or 0)>110000000:return JSONResponse({'detail':'الملف كبير'},413)
     local=req.scope['server'][1]==port
     if not local:
         if not license_info['active']:return JSONResponse({'detail':'محتاج تفعيل'},403)
@@ -248,30 +250,22 @@ async def auth(req,call):
     if req.headers.get('host')!=url[7:] or req.method=='POST' and req.headers.get('origin')!=url:return Response(status_code=403)
     if req.url.path in ('/api/license','/api/activate'):return await call(req)
     if not license_info['active'] and req.url.path.startswith('/api/'):return JSONResponse({'detail':'محتاج تفعيل'},403)
-    if config and req.url.path.startswith('/api/') and req.url.path!='/api/login' and req.cookies.get('key') not in sessions:
+    if config and req.url.path.startswith('/api/') and req.url.path!='/api/login' and req.cookies.get('malek31') not in sessions:
         return JSONResponse({'detail':'اكتب كلمة المرور'},401)
+    user=sessions.get(req.cookies.get('malek31'))
+    if user:
+        access.set(user['role']);actor.set(user['name']+' • الكمبيوتر')
+        path=req.url.path
+        if user['role']!='manager' and path.startswith('/api/') and path not in ('/api/info','/api/search','/api/related','/api/logout','/api/version','/api/login','/api/sync3') and not (user['role']=='seller' and path in ('/api/change','/api/prepare','/api/commit','/api/receipt')):
+            return JSONResponse({'detail':'صلاحية المدير مطلوبة'},403)
     return await call(req)
 @app.post('/api/login')
 def login(b:dict):
-    old=config.get(1)
-    salt=old['salt'] if old else secrets.token_hex(16)
-    def hashpw(s):return hashlib.scrypt(s.encode(),salt=salt.encode(),n=16384,r=8,p=1).hex()
-    require(not old or secrets.compare_digest(old['hash'],hashpw(b['password'])),'كلمة المرور غلط')
-    if b.get('new'):
-        require(len(b['new'])>=10,'اكتب ١٠ حروف على الأقل')
-        config[1]=dict(id=1,salt=salt,hash=hashpw(b['new']))
-        put('config',config[1])
-        pairing.stop()
-        sessions.clear()
-    token=secrets.token_urlsafe()
-    sessions.add(token)
-    res=JSONResponse(True)
-    res.set_cookie('key',token,httponly=True,samesite='strict')
-    return res
+    with lock:return guard.login(sys.modules[__name__],b)
 @app.post('/api/logout')
 def logout(req:Request):
-    pairing.stop()
-    sessions.discard(req.cookies.get('key'))
+    if access.get()=='manager':pairing.stop()
+    sessions.discard(req.cookies.get('malek31'))
 @app.get('/api/info')
 def info():
     with lock:
@@ -281,7 +275,7 @@ def info():
         facets['origin']=sorted(set(brain.catalog.origins.values()))
         facets['subs']={c:sorted({x['sub'] for x in parts.values() if x['cat']==c}) for c in facets['cat']}
         admin=access.get()=='manager'
-        return dict(**facets,role=access.get(),shop=offline.profile(home),ram=ram,licenseKind=license_info.get('kind',''),embeddings=len(parts),semanticReady=semantic is not None,locked=bool(config),history=list(logs.values())[-120:][::-1] if admin else [],chats=[x for x in chats.values() if x.get('session')==brain.owner.get()][-25:] if admin else [],ai=model_ready(),counts={c:sum(x['cat']==c and not x.get('archived') for x in parts.values()) for c in facets['cat']})
+        return dict(**facets,user=actor.get(),role=access.get(),shop=offline.profile(home),ram=ram,licenseKind=license_info.get('kind',''),embeddings=len(parts),semanticReady=semantic is not None,locked=bool(config),history=list(logs.values())[-120:][::-1] if admin else [],chats=[x for x in chats.values() if x.get('session')==brain.owner.get()][-25:] if admin else [],ai=model_ready(),counts={c:sum(x['cat']==c and not x.get('archived') for x in parts.values()) for c in facets['cat']})
 @app.post('/api/search')
 def lookup(b:dict):
     with lock:
@@ -309,6 +303,7 @@ def change(b:dict):
         return e if access.get()=='manager' else dict(id=e['id'],op=e['op'],after=public_part(e['after']))
 
 def write_change(b,event_id=None):
+    guard.change(sys.modules[__name__],b)
     op=b['op']
     old=parts.get(b.get('id'))
     require(old or op=='إضافة','اختار الصنف')
@@ -391,16 +386,16 @@ async def upload(mode:str,req:Request):
 @app.post('/api/import')
 def commit(b:dict):
     return v3.accept(sys.modules[__name__],b)
-engine_port=11487 if (offline.engine/'ollama.exe').exists() else 11434
+engine_port=11497 if (offline.engine/'ollama.exe').exists() else 11434
 ollama=f'http://127.0.0.1:{engine_port}/api/'
 model='qwen3.5:4b'
 def model_ready():
     try:return model in urllib.request.urlopen(ollama+'tags',timeout=1).read().decode()
     except OSError:return False
 def generate(prompt,schema,photo=None):
-    params=dict(model=model,prompt=prompt,stream=False,think=False,format=schema,options=dict(num_ctx=2048,num_gpu=0,temperature=0,num_predict=150))
+    params=dict(model=model,prompt=prompt,stream=False,think=False,format=schema,options=dict(num_ctx=2048,temperature=0,num_predict=150))
     if photo:params['images']=[photo.split(',')[-1]]
-    reply=json.load(urllib.request.urlopen(ollama+'generate',pack(params).encode(),timeout=100))
+    reply=json.load(urllib.request.urlopen(ollama+'generate',pack(params).encode(),timeout=20))
     return json.loads(reply['response'])
 
 import orders,paper
@@ -475,6 +470,7 @@ def invoice(b:dict):
 
 @app.post('/api/prepare')
 def prepare(b:dict):
+    require(access.get()=='manager' or access.get()=='seller' and b.get('kind')=='بيع','العملية دي للمدير')
     with lock:return orders_api.prepare(b)
 
 @app.post('/api/commit')
@@ -490,12 +486,13 @@ def version():return [len(parts),max(logs,default=0)]
 def related(b:dict):
     x=parts[b['id']]
     def linked(a,z):
-        return bool(z.get('code')) and norm(z['code']) in [norm(t) for t in re.split('[,،;]',a.get('alternatives',''))]
+        return bool(norm(z.get('code'))) and norm(z['code']) in [norm(t) for t in re.split('[,،;]',a.get('alternatives',''))]
     def family(t):return norm(t['name']).split('(')[0].strip()
     result=[]
     for y in list(parts.values()):
         if y['id']==x['id'] or y.get('archived'):continue
-        if linked(x,y) or linked(y,x):reason='بديل مسجل'
+        if x.get('family') and x['family']==y.get('family'):reason='بديل مؤكد'
+        elif linked(x,y) or linked(y,x):reason='بديل مسجل'
         elif x['code'] and norm(x['code']).replace(' ','')==norm(y['code']).replace(' ',''):reason='نفس الكود'
         elif x['name'] and family(x)==family(y):reason='نفس الاسم'
         else:continue
@@ -558,7 +555,7 @@ async def live(ws:WebSocket):
         origin=url if local else pairing.origin
         return (license_info['active'] and ws.headers.get('origin')==origin and
                 ws.headers.get('host')==origin.split('://')[-1] and
-                ((not config or ws.cookies.get('key') in sessions) if local else bool(pairing.role_for(ws))))
+                ((not config or ws.cookies.get('malek31') in sessions) if local else bool(pairing.role_for(ws))))
     if not allowed():
         await ws.close(code=1008)
         return
@@ -577,7 +574,18 @@ async def live(ws:WebSocket):
         await ws.close(code=1008)
     except (OSError,RuntimeError):pass
 
+guard.routes(sys.modules[__name__])
 v3.routes(app,sys.modules[__name__])
+@app.get('/reader/{asset}')
+def phone_reader(asset:str):
+    dist=tools/'vision/node_modules/tesseract.js/dist'
+    files={n:dist/n for n in ('worker.min.js','tesseract.min.js')}
+    files['core.js']=tools/'vision/node_modules/tesseract.js-core/tesseract-core-lstm.wasm.js'
+    for lang in ('eng','ara'):
+        key=lang+'.traineddata.gz'
+        files[key]=tools/'languages'/key
+    if asset not in files:raise HTTPException(404)
+    return FileResponse(files[asset],media_type='application/javascript' if asset.endswith('.js') else 'application/octet-stream')
 app.mount('/',StaticFiles(directory='web',html=True))
 if __name__=='__main__':
     try:
@@ -587,7 +595,7 @@ if __name__=='__main__':
     except OSError:pass
     init()
     child=None
-    if not model_ready() and engine_port==11487:
+    if not model_ready() and engine_port==11497:
         child=offline.launch(home,engine_port)
     if '--test' not in sys.argv and '--quiet' not in sys.argv:
         if engine_port==11434 and not model_ready():

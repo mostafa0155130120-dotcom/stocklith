@@ -24,6 +24,7 @@ countries={
 def normal(t):
     return re.sub('[^a-z0-9ء-ي#]+',' ',re.sub('[ـ\u064b-\u065f]','',str(t or '').lower().translate(str.maketrans('أإآىة٠١٢٣٤٥٦٧٨٩','ااايه0123456789')))).strip()
 aliases={v:k for k,words in countries.items() for w in normal(words).split() for v in (w,'ال'+w,w+'ه','ال'+w+'ه')}
+aliases.update({'و'+k:v for k,v in list(aliases.items()) if k.startswith('ال')})
 def origin(x):
     txt=normal(str(x.get('origin') or '')+' '+str(x.get('brand') or ''))
     found={aliases[w] for w in re.findall('[a-z]+|[ء-ي]+',txt) if w in aliases}
@@ -35,6 +36,7 @@ parts=set(normal('رفرف فانوس تيل فلتر دسك دبرياج طرم
 dirs={'يمين':'side','شمال':'side','امامي':'end','خلفي':'end'}
 fix={'يميين':'يمين','ايمن':'يمين','الايمن':'يمين','يمينى':'يمين','يسار':'شمال','ايسر':'شمال','قدام':'امامي','امام':'امامي','قدامي':'امامي','ورا':'خلفي','وراء':'خلفي','خلف':'خلفي','تيوتا':'تويوتا','تويوطه':'تويوتا','تويتا':'تويوتا','توي وتا':'تويوتا','توتيوتا':'تويوتا','هيونداى':'هيونداي','فيرنه':'فيرنا','لانص':'لانوس','كلاتش':'دبرياج','كلتش':'دبرياج','دبرياش':'دبرياج','ديسك':'دسك','فوانيس':'فانوس','فلاتر':'فلتر','رفارف':'رفرف','طلمبه':'طرمبه','طلمبات':'طرمبه','طرمبات':'طرمبه','ميه':'مياه','هوا':'هواء','تيواني':'تايواني','تايلندي':'تايلاندي','بوجيهات':'بوجيه','مرايه':'مرايه','مرآة':'مرايه','اكصدامات':'اكصدام','بامبر':'اكصدام'}
 def word(w):
+    if w.startswith('وال') and w[3:] in dirs.keys() | cars | parts:w=w[1:]
     if w.startswith('ال') and w not in cars and w not in aliases and len(w)>4:w=w[2:]
     w=fix.get(w,w)
     if w.endswith('ه') and w[:-1] in dirs:w=w[:-1]
@@ -159,6 +161,30 @@ def route(s,b):
     if re.search(r'\b(?:بقولك|استني|لحظه|ثانيه بس|انتظر|اسالك|هسالك|استنا|اتكلم معاك)\b',norm) and not ent and not any(w in catalog.posts for w in terms(norm) if len(w)>=4 and w not in filler):
         return a.record(msg,'معاك، خد وقتك.',op='دردشة',ids=ctx)
     hypot=re.search(r'\b(?:لو|فرضنا|افترض) (?:اني )?(بعت|خصمت|نقصت|زودت|اشتريت)',norm)
+    slots=[catalog.parse(w) for w in clean.split()]
+    if any(len({d[k] for d in slots if k in d})>1 for k in ('car','side','end','origin','year')):
+        return a.record(msg,'في أكتر من اختيار. حدد عربية واتجاه ونوع واحد لكل بحث.',op='توضيح')
+    action=re.search(r'\b(بيع|بعت|نقص|خصم|زود|جرد|رجع|اشتريت|استلمت|اخصم|خد)\b',norm)
+    if hypot or action:
+        codes=[w for w in msg.strip(' ؟?').split() if (not w.isdecimal() or len(w)>=5) and ckey(w) in catalog.codes and any(c.isdigit() for c in w)]
+        numbers=[w for w in norm.split() if w.isdigit() and not re.fullmatch(r'(19|20)\d{2}',w) and not any(w in normal(c).split() for c in codes)]
+        if ent.get('part') or codes:
+            query=codes[0] if codes else ' '.join(ent.values())
+            results=s.search(query,limit=12)
+            ctx=[x['id'] for x in results['items']]
+            if len(ctx)!=1 or len(codes)>1:return a.record(msg,'حدد صنف واحد الأول. مفيش تغيير.',results['items'],ids=ctx,op='توضيح')
+        if len(numbers)>1 or ((codes or 'year' in ent) and not numbers):
+            return a.record(msg,'حدد العدد لوحده بعد اختيار الصنف. السنة والكود مش كمية.',ids=ctx,op='توضيح')
+        if len(ctx)==1 and len(numbers)==1 and not re.search(r'جنيه|بسعر|بكام|سعر|\d[.,٫]\d',msg):
+            x=s.parts[ctx[0]];n=int(numbers[0])
+            plus=(hypot or action)[0].split()[-1] in ('زود','زودت','اشتريت','استلمت')
+            if hypot:
+                if x['qty']==None:return a.record(msg,'الرصيد مش مسجل.',[x],op='حساب')
+                after=x['qty']+(n if plus else -n)
+                return a.record(msg,(f"هيفضل {after}" if after>=0 else "الرصيد مش كفاية")+' • حساب بس، مفيش تغيير.',[x],op='حساب')
+            if action[0] not in ('جرد','رجع') and (codes or 'year' in ent):
+                return a.proposal(msg,x,'زيادة' if plus else 'خصم',n,None)
+        if not hypot and ('year' in ent or codes):return a.record(msg,'راجع الكمية والسعر كل واحد لوحده.',ids=ctx,op='توضيح')
     if hypot:
         if len(ctx)!=1:return a.record(msg,'حدد صنف واحد عشان أحسب من غير تعديل.',ids=ctx,op='توضيح')
         return a.ask(dict(b,text=norm,context=ctx))
@@ -183,7 +209,7 @@ def route(s,b):
         if follow:
             merged=dict(prev)
             if 'car' in ent and ent['car']!=prev.get('car'):
-                for k in ('model','year','code'):merged.pop(k,None)
+                for k in ('model','year','code','origin'):merged.pop(k,None)
             merged.update(ent);ent=merged
         if not ent and ctx and (not leftover or re.search(r'التاني|الاول|التالت|اتنين|تلاته',norm)):
             return a.ask(dict(b,context=ctx))
@@ -196,7 +222,7 @@ def route(s,b):
         q=ent.get('code') or ' '.join(ent[k] for k in ('part','car','model','year','side','end','description') if k in ent)
     intent='أرخص' if 'ارخص' in norm else 'مقارنة' if re.search('قارن|فرق',norm) else 'بحث'
     with s.lock:
-        r=s.search(q,dict(origin=ent.get('origin',''),sort=intent=='أرخص'),limit=12)
+        r=s.search(q,dict(origin=ent.get('origin',''),sort=intent=='أرخص',mode='متاح' if intent=='أرخص' or 'متاح' in norm else ''),limit=12)
     items=r['items']
     if intent=='أرخص':items=[x for x in items if x['price'] is not None and x['price']>0][:1]
     ids=[x['id'] for x in items]

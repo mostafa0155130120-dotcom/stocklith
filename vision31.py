@@ -52,16 +52,23 @@ def extract(s,photo,deep=False):
         return r
     result=recognize(img)
     rows=p.parse(result['tsv'])
-    text=result['text'].translate(str.maketrans('٠١٢٣٤٥٦٧٨٩٫','0123456789.')).replace('\u200f','')
+    text=result['text'].translate(str.maketrans('٠١٢٣٤٥٦٧٨٩٫٬','0123456789.,')).replace('\u200f','')
     def get(pattern):
         m=re.search(pattern,text,re.I|re.M)
         return m[1].strip() if m else ''
+    text=re.sub(r'(?<=\d),(?=\d{3}(?:\D|$))','',text)
     data=dict(digest=hashlib.sha256(raw).hexdigest(),supplier=get(r'^(?:supplier|vendor|المورد|اسم المورد)[ :\-]+([^\n]{2,70})'),number=get(r'(?:Invoice(?: No\.?)?|رقم الفاتور[ةه]|فاتور[ةه])[ #:\-]+([0-9A-Za-z/_-]+)'),date=get(r'(\d{1,4}[./-]\d{1,2}[./-]\d{2,4})'),discount=get(r'(?:discount|خصم)[ :]+([\d.]+)'),tax=get(r'(?:vat|tax|ضريب[ةه])[ :]+([\d.]+)'),total=get(r'^(?:grand total|total|الإجمالي|الاجمالي)[ :]+([\d.]+)'),lines=[],issues=[])
+    if data['date']:
+        import guard31
+        try:data['date']=guard31.date(data['date'])
+        except guard31.HTTPException:
+            data['issues'].append('تاريخ غير صالح، راجع الورقة • '+data['date'])
+            data['date']=''
     for proof in rows:
         if len(data['lines'])>=120:
             data['issues'].append('أكتر من ١٢٠ سطر. قسّم الصفحة وراجع الناقص.');break
         words=proof['text'].split()
-        code=next((w for w in words if re.fullmatch(r'(?=.*[A-Za-z])(?=.*[0-9])[a-zA-Z0-9./-]+',w)), '')
+        code=next((w for w in words if re.fullmatch(r'\d+(?:[-/]\d+)+|\d+\.\d{3,}|0\d{4,}|(?=.*[A-Za-z])(?=.*[0-9])[a-zA-Z0-9./-]+',w)), '')
         name=' '.join(w for w in words if w!=code and not re.fullmatch('[0-9.,]+',w))
         proof['crop']=p.jpeg(img.crop((0,max(0,proof['top']-10),img.width,min(img.height,proof['bottom']+10))))
         ok=proof['located'] and proof['qty']!=proof['cost']

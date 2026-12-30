@@ -203,7 +203,7 @@ class Pairing:
             role=self.role_for(req)
             if not role:return JSONResponse({'detail':'افتح الربط من الكمبيوتر واكتب الكود هنا.','reason':'pair'},403)
             common=('info','search','version','related','sync3')
-            extended=('change','chat','pages','field-photo','archive','invoice','prepare','commit','revert','handoff')
+            extended=('change','chat','pages','field-photo','archive','invoice','prepare','commit','receipt','history','revert','handoff')
             if path.removeprefix('/api/') not in common and not (role=='manager' and (path.removeprefix('/api/') in extended or path.startswith('/api/document/'))) and not (role=='seller' and path=='/api/change'):
                 return JSONResponse({'detail':'الصلاحية دي عند المدير بس'},403)
             if role!='manager' and path=='/api/change' and (await req.json()).get('op')!='خصم':

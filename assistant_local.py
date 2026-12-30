@@ -34,7 +34,7 @@ class Assistant:
     def record(self,text,answer,items=(),op='بحث',ids=None,ai=False,**extra):
         s=self.s
         with s.lock:
-            row=dict(session=s.brain.owner.get(),id=max(s.chats,default=0)+1,text=text,answer=answer,
+            row=dict(thread=s.brain.thread.get(),session=s.brain.owner.get(),id=max(s.chats,default=0)+1,text=text,answer=answer,
                      ids=ids if ids is not None else [x['id'] for x in items],ai=ai)
             s.put('chat',row)
             s.chats[row['id']]=row
