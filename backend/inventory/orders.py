@@ -336,8 +336,13 @@ class Orders:
                         digest=batch["digest"],
                         unit=change.get("unit"),
                     )
+                    if events:
+                        e["time"] = events[0]["time"]
+                    e["occurredAt"] = e["time"]
                     if journal:
                         e.update(journal)
+                    if e["unit"] is not None:
+                        e["settledQty"] = change["n"]
                         e["lineTotal"] = float(Decimal(str(e["unit"])) * change["n"])
                     s.put("log", e)
                     events.append(e)
@@ -386,6 +391,10 @@ class Orders:
                     )
                     for j, e in enumerate(rows)
                 ]
+                reversal = secrets.token_hex(12)
+                for undo in events:
+                    undo.update(reversalId=reversal, time=events[0]["time"])
+                    s.put("log", undo)
                 if rows[0]["id"] in s.bills:
                     bill = dict(s.bills[rows[0]["id"]], reversed=True)
                     s.put("bill", bill)

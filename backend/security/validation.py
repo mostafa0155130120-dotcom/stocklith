@@ -424,31 +424,11 @@ def routes(s):
         kind = b.get("kind")
         offset = int(b.get("offset", 0))
         check(offset >= 0)
+        from ledger import history as ledger_history
+
+        check(not start or not end or start <= end, "راجع ترتيب التواريخ")
         with s.lock:
-            rows = [
-                x
-                for x in reversed(s.logs.values())
-                if (not start or (x.get("occurredAt") or x["time"])[:10] >= start)
-                and (not end or (x.get("occurredAt") or x["time"])[:10] <= end)
-                and (not kind or kind in (x.get("kind"), x["op"]))
-                and (
-                    not q
-                    or q
-                    in s.norm(
-                        " ".join(
-                            str(y or "")
-                            for y in [
-                                x["after"]["name"],
-                                x["after"]["code"],
-                                x.get("device"),
-                                x.get("invoice"),
-                                x["id"],
-                            ]
-                        )
-                    )
-                )
-            ]
-            return dict(count=len(rows), items=rows[offset : offset + 40])
+            return ledger_history(s, offset, start=start, end=end, q=q, kind=kind)
 
     @app.get("/api/families")
     def candidates(offset: int = 0):

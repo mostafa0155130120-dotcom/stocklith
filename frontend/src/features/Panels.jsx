@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { MatchEvidence } from "../components/MatchEvidence";
 export function ChatCards({ items = [], choose }) {
   const [limit, L] = useState(4),
     [q, Q] = useState("");
@@ -25,7 +26,7 @@ export function ChatCards({ items = [], choose }) {
             </small>
             <span>
               {x.price ?? "؟"} ج · الرصيد {x.qty ?? "؟"}{" "}
-              {x.similar ? " • مشابه" : ""}
+              <MatchEvidence item={x} />
             </span>
           </button>
         ))}
@@ -96,11 +97,48 @@ export function Health({ api }) {
     </details>
   );
 }
+const businessDate = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Africa/Cairo",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+function cairoDay() {
+  const parts = Object.fromEntries(
+    businessDate.formatToParts().map(({ type, value }) => [type, value]),
+  );
+  return [parts.year, parts.month, parts.day].join("-");
+}
+function Statement({ summary }) {
+  return (
+    <section aria-label="إجماليات الحركات" className="stack">
+      <small>
+        إجمالي النتائج المفلترة بالجنيه بتوقيت القاهرة • التراجع يُخصم في يومه
+      </small>
+      <div className="flex wrap">
+        <b>بيع {summary.sales}</b>
+        <b>مرتجع {summary.returns}</b>
+        <b>صافي البيع {summary.netSales}</b>
+        <b>مشتريات {summary.purchases}</b>
+        {summary.adjustment !== 0 && (
+          <b>تسوية أول بند بالمستند {summary.adjustment}</b>
+        )}
+        <b>صافي الشراء {summary.netPurchases}</b>
+      </div>
+      {summary.unknown > 0 && (
+        <strong role="alert">
+          الإجماليات ناقصة • {summary.unknown} بند بدون مبلغ مؤكد
+        </strong>
+      )}
+    </section>
+  );
+}
 export function Audit({ api, rows, children }) {
-  const now = new Date(),
-    day = new Date(now - now.getTimezoneOffset() * 60000)
-      .toISOString()
-      .slice(0, 10);
+  const [day, setDay] = useState(cairoDay);
+  useEffect(() => {
+    const timer = setInterval(() => setDay(cairoDay()), 15000);
+    return () => clearInterval(timer);
+  }, []);
   const [start, A] = useState(""),
     [end, B] = useState(""),
     [kind, K] = useState(""),
@@ -147,19 +185,23 @@ export function Audit({ api, rows, children }) {
             "مرتجع",
             "جرد",
             "استيراد",
+            "تراجع",
           ].map((x) => (
             <option key={x}>{x}</option>
           ))}
         </select>
         <a
           download="today.xlsx"
-          href={"/api/report?start=" + day + "&end=" + day}
+          href={
+            "/api/report?" +
+            new URLSearchParams({ start: day, end: day, kind, q })
+          }
         >
           تصدير اليوم
         </a>
         <a
           download="events.xlsx"
-          href={"/api/report?" + new URLSearchParams({ start, end, kind })}
+          href={"/api/report?" + new URLSearchParams({ start, end, kind, q })}
         >
           تصدير الفترة
         </a>
@@ -167,19 +209,18 @@ export function Audit({ api, rows, children }) {
       <div className="flex wrap">
         <button
           onClick={() => {
-            A(day);
-            B(day);
+            const today = cairoDay();
+            A(today);
+            B(today);
           }}
         >
           النهارده
         </button>
         <button
           onClick={() => {
-            const d = new Date();
-            d.setDate(d.getDate() - 1);
-            let y = new Date(+d - d.getTimezoneOffset() * 60000)
-              .toISOString()
-              .slice(0, 10);
+            const d = new Date(cairoDay() + "T00:00:00Z");
+            d.setUTCDate(d.getUTCDate() - 1);
+            const y = d.toISOString().slice(0, 10);
             A(y);
             B(y);
           }}
@@ -201,6 +242,7 @@ export function Audit({ api, rows, children }) {
           التالي
         </button>
       </div>
+      {data.summary && <Statement summary={data.summary} />}
       {data.items.map(children)}
     </>
   );

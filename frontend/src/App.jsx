@@ -700,7 +700,7 @@ function App() {
         onChange={(e) => update({ q: e.target.value })}
         placeholder="اكتب اسم القطعة أو الكود أو العربية…"
         onKeyDown={(e) => {
-          if (e.key === "Enter") go(1, filters);
+          if (e.key === "Enter" && tab !== 3) go(1, filters);
         }}
       />
       {filters.q && (
@@ -709,7 +709,10 @@ function App() {
         </button>
       )}
 
-      <button className="green" onClick={() => go(1, filters)}>
+      <button
+        className="green"
+        onClick={() => (tab === 3 ? update({ offset: 0 }) : go(1, filters))}
+      >
         بحث
       </button>
     </div>
@@ -1145,7 +1148,10 @@ function App() {
           <div className="heading">
             <h2>طلبية المورد</h2>
 
-            <a href="/api/needs" download="needs.xlsx">
+            <a
+              href={"/api/needs?" + new URLSearchParams(filters)}
+              download="needs.xlsx"
+            >
               تنزيل النواقص Excel
             </a>
           </div>
@@ -1283,6 +1289,7 @@ function App() {
               </h2>
               <div className="flex wrap">
                 <button
+                  hidden={tab === 3}
                   onClick={() => update({ mode: filters.mode ? "" : "مفضلة" })}
                 >
                   <Star />
@@ -1305,17 +1312,23 @@ function App() {
                   "رصيد مجهول",
                   "سعر ناقص",
                   "كود مكرر",
+                  "متاح بلا سعر أو كود",
+                  "كود ناقص",
+                  "كود متشابه",
+                  "منشأ للمراجعة",
+                  "توافق غير موثق",
                 ])}
                 {select("vehicle", "العربية", info.vehicle)}
-                {select("mode", "كل الحالات", [
-                  "متاح",
-                  "ناقص",
-                  "نفد",
-                  "مفضلة",
-                  "مراجعة",
-                  "تصنيف تقديري",
-                  "أرشيف",
-                ])}
+                {tab !== 3 &&
+                  select("mode", "كل الحالات", [
+                    "متاح",
+                    "ناقص",
+                    "نفد",
+                    "مفضلة",
+                    "مراجعة",
+                    "تصنيف تقديري",
+                    "أرشيف",
+                  ])}
                 <input
                   type="number"
                   placeholder="أقصى سعر"
@@ -1609,9 +1622,20 @@ function App() {
                         " • مستند " + dateLabel(e.documentDate)}{" "}
                       · الرصيد {e.before?.qty ?? "؟"} ← {e.after.qty ?? "؟"} ·{" "}
                       {money(e.before?.price)} ← {money(e.after.price)}
+                      {e.ledgerKind && (
+                        <>
+                          {" "}
+                          · {e.ledgerKind} {e.undoOf ? "عكس" : ""} ·{" "}
+                          {e.settledQty ?? "؟"} × {money(e.unit)} ={" "}
+                          {money(e.lineTotal)} · {e.group || e.sourceGroup}
+                        </>
+                      )}
                     </small>
                   </div>
-                  <button onClick={() => undo(e)}>
+                  <button
+                    hidden={Boolean(e.reversed || e.undoOf)}
+                    onClick={() => undo(e)}
+                  >
                     <Undo2 />
                     تراجع
                   </button>
@@ -1878,7 +1902,12 @@ function App() {
                 />
               </label>
             </div>
-            {info.owner && <RecoveryKit workspace={info.workspace} />}
+            {info.owner && (
+              <RecoveryKit
+                verified={dateLabel(info.lastRecovery)}
+                workspace={info.workspace}
+              />
+            )}
             {info.owner && password}
             {info.locked && (
               <button

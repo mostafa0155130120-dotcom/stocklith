@@ -10,6 +10,7 @@ MODULES = (
     "inventory/catalogue.py",
     "inventory/classification.py",
     "inventory/orders.py",
+    "inventory/ledger.py",
     "ai/catalog_search.py",
     "ai/matching.py",
     "ai/assistant.py",

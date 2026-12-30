@@ -1,6 +1,6 @@
 """Invoice preview, commit, reversal and archive endpoints."""
 
-import time, io, openpyxl, paper, inventory as inventory_service
+import time, io, openpyxl, paper
 from fastapi import Request, HTTPException, Response, FastAPI
 
 
@@ -33,7 +33,17 @@ def register_invoice_routes(app: FastAPI, shop) -> None:
         return bills[number]["pages"]
 
     @app.get("/api/needs")
-    def needs():
+    def needs(
+        q: str = "",
+        origin: str = "",
+        cat: str = "",
+        sub: str = "",
+        vehicle: str = "",
+        brand: str = "",
+        quality: str = "",
+        max: str = "",
+        sort: bool = False,
+    ):
         wb = openpyxl.Workbook()
         ws = wb.active
         ws.sheet_view.rightToLeft = True
@@ -50,30 +60,36 @@ def register_invoice_routes(app: FastAPI, shop) -> None:
                 "مطلوب بعينه",
             ]
         )
+        filters = dict(
+            mode="ناقص",
+            origin=origin,
+            cat=cat,
+            sub=sub,
+            vehicle=vehicle,
+            brand=brand,
+            quality=quality,
+            max=max,
+            sort=sort,
+        )
         with lock:
-            snapshot = dict(parts)
-            missing = inventory_service.shortage_plan(snapshot)
-        row = 1
-        for x in snapshot.values():
-            if x["id"] in missing:
-                detail = missing[x["id"]]
-                pooled = detail["members"] > 1
-                ws.append(
-                    [
-                        x["name"],
-                        x["code"],
-                        "بدائل مؤكدة" if pooled else x["brand"],
-                        detail["total"],
-                        detail["threshold"],
-                        detail["order"],
-                        detail["members"],
-                        detail["family"],
-                        "نعم" if detail["specific"] else "لا",
-                    ]
-                )
-                row += 1
-                for col in (1, 2, 3, 8):
-                    ws.cell(row, col).data_type = "s"
+            selected = shop.search(q, filters, len(parts) or 1)["items"]
+        for row, x in enumerate(selected, start=2):
+            detail = x["need"]
+            ws.append(
+                [
+                    x["name"],
+                    x["code"],
+                    "بدائل مؤكدة" if detail["members"] > 1 else x["brand"],
+                    detail["total"],
+                    detail["threshold"],
+                    detail["order"],
+                    detail["members"],
+                    detail["family"],
+                    "نعم" if detail["specific"] else "لا",
+                ]
+            )
+            for col in (1, 2, 3, 8):
+                ws.cell(row, col).data_type = "s"
         ws.column_dimensions["A"].width = 55
         for key in "BCDEF":
             ws.column_dimensions[key].width = 22

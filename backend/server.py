@@ -526,6 +526,9 @@ def info(req: Request):
         draft_id = hashlib.sha256((store.read_text() + ":" + principal.get()).encode()).hexdigest()
         return dict(
             **facets,
+            lastRecovery=(home / "recovery-verified").read_text("ascii")
+            if admin and (home / "recovery-verified").is_file()
+            else None,
             draftId=draft_id,
             draftKey=hmac.new(
                 (home / "db.key").read_bytes(), ("order-draft:" + draft_id).encode(), "sha256"
@@ -662,6 +665,7 @@ def write_change(b, event_id=None):
         x["review"] = "" if x["price"] and x["qty"] != None else "راجع الرصيد أو السعر"
     elif op == "تراجع":
         event = logs[b["event"]]
+        require(not event.get("undoOf"), "الحركة دي تراجع بالفعل")
         if event["after"] != old:
             require(
                 event_id
@@ -718,7 +722,7 @@ def write_change(b, event_id=None):
         op=op,
         before=old,
         after=x,
-        time=datetime.datetime.now().isoformat(" ", timespec="seconds"),
+        time=datetime.datetime.now(guard.cairo).isoformat(timespec="seconds"),
     )
     if op == "تراجع":
         e["undoOf"] = b["event"]
@@ -1001,6 +1005,8 @@ def phone_reader(asset: str):
 
 app.mount("/", StaticFiles(directory="web", html=True))
 if __name__ == "__main__":
+    if (root / "recovery" / "pending").exists():
+        raise SystemExit("Incomplete update. Run the trusted updater first.")
     try:
         if urllib.request.urlopen(url, timeout=0.4).status == 200:
             webbrowser.open(url)

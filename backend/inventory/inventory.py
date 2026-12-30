@@ -47,7 +47,11 @@ from catalog_search import origin
 
 
 def shortage_plan(parts):
-    """A required variant has its own reorder point and cannot cover the pool."""
+    """Map each eligible SKU to its entire pool's need, before applying search filters.
+
+    A required variant has a separate reorder point. Unknown balances block the
+    pool's recommendation. Only a confirmed family key can combine stock.
+    """
     groups = defaultdict(list)
     for x in parts.values():
         if not x.get("archived"):
@@ -60,8 +64,7 @@ def shortage_plan(parts):
         threshold = max(x.get("minimum", 0) for x in rows)
         total = sum(x["qty"] for x in rows)
         if total <= threshold:
-            representative = min(x["id"] for x in rows)
-            plan[representative] = dict(
+            need = dict(
                 total=total,
                 threshold=threshold,
                 order=threshold + 1 - total,
@@ -69,6 +72,8 @@ def shortage_plan(parts):
                 family=rows[0].get("family", ""),
                 specific=bool(rows[0].get("specific")),
             )
+            for x in rows:
+                plan[x["id"]] = need
     return plan
 
 
@@ -489,7 +494,7 @@ def accept(s, b):
                             op="استيراد",
                             before=s.parts.get(row["id"]),
                             after=row,
-                            time=datetime.datetime.now().isoformat(" ", timespec="seconds"),
+                            time=datetime.datetime.now(guard.cairo).isoformat(timespec="seconds"),
                             device=s.actor.get(),
                         ),
                     )
@@ -699,67 +704,17 @@ def routes(app, s):
                     ),
                     len(s.parts) or 1,
                 )["items"]
-                return workbook(
-                    [[v.split("|")[0] for v in headers.values()]]
-                    + [[x.get(k) for k in headers] for x in items],
-                    s.offline.profile(s.home)["name"],
-                )
-            rows = [
-                [
-                    "وقت العملية",
-                    "وقت الترحيل",
-                    "تاريخ المستند",
-                    "وقت التسجيل",
-                    "المسؤول والجهاز",
-                    "العملية",
-                    "الصنف",
-                    "الكود",
-                    "الرصيد السابق",
-                    "الرصيد الجديد",
-                    "السعر السابق",
-                    "السعر الجديد",
-                    "الشراء السابق",
-                    "الشراء الجديد",
-                ]
-            ]
-            for e in s.logs.values():
-                day = (e.get("occurredAt") or e["time"])[:10]
-                a = e.get("before") or {}
-                x = e["after"]
-                if (
-                    start
-                    and day < start
-                    or end
-                    and day > end
-                    or kind
-                    and kind not in (e.get("kind"), e["op"])
-                ):
-                    continue
-                if q and s.norm(q) not in s.norm(
-                    " ".join(
-                        str(t or "")
-                        for t in [x["name"], x["code"], e.get("device"), e.get("invoice"), e["id"]]
-                    )
-                ):
-                    continue
-                rows.append(
-                    [
-                        e.get("occurredAt") or (None if e.get("uuid") else e["time"]),
-                        e.get("syncedAt"),
-                        e.get("documentDate"),
-                        e["time"],
-                        e.get("device"),
-                        e.get("kind") or e["op"],
-                        x["name"],
-                        x["code"],
-                        a.get("qty"),
-                        x["qty"],
-                        a.get("price"),
-                        x["price"],
-                        a.get("cost"),
-                        x.get("cost"),
-                    ]
-                )
+                columns = [v.split("|")[0] for v in headers.values()]
+                values = [[x.get(k) for k in headers] for x in items]
+                if mode == "ناقص":
+                    columns += ["رصيد المجموعة", "حد التنبيه", "كمية مقترحة", "عدد الأنواع"]
+                    for row, x in zip(values, items):
+                        row.extend(x["need"][k] for k in ("total", "threshold", "order", "members"))
+                return workbook([columns] + values, s.offline.profile(s.home)["name"])
+            from ledger import report as ledger_report
+
+            s.require(not start or not end or start <= end, "راجع ترتيب التواريخ")
+            rows = list(ledger_report(s, start=start, end=end, kind=kind, q=q))
         return workbook(rows, s.offline.profile(s.home)["name"])
 
     @app.post("/api/sync3")
