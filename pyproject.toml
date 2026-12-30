@@ -1,0 +1,10 @@
+[tool.ruff]
+target-version="py314"
+line-length=100
+extend-exclude=["dist","runtime","node_modules"]
+[tool.ruff.lint]
+select=["E9","F63","F7","F82"]
+[tool.mypy]
+python_version="3.14"
+strict=true
+files=["backend/domain/contracts.py","backend/ai/followups.py","packaging/windows/release_files.py"]

@@ -1,6 +1,8 @@
-import { Order } from "./Order";
-import {dateLabel,Admin31,Alternatives} from "./Tools31";
-import { Importer, Health, Audit, ChatCards } from "./Panels";
+import { PartCard } from "./components/PartCard";
+import { api, photo } from "./services/client";
+import { Order } from "./features/Order";
+import { dateLabel, Admin, Alternatives } from "./features/Admin";
+import { Importer, Health, Audit, ChatCards } from "./features/Panels";
 import { Receipt, ShoppingCart, SunMoon, Type } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import React, { useEffect, useState, useRef } from "react";
@@ -42,7 +44,7 @@ import {
   Trash2,
   Copy,
 } from "lucide-react";
-const mobile = location.port !== "18651" && location.port !== "18643";
+const mobile = !["18651", "18643", "18644"].includes(location.port);
 const tabs = [
   "الرئيسية",
   "قطع الغيار",
@@ -76,37 +78,6 @@ const money = (p) =>
   p ? Number(p).toLocaleString("en-US") + " ج" : "بدون سعر";
 const name = (x) =>
   [x.name || "بدون اسم", x.brand, x.code].filter(Boolean).join(" • ");
-async function api(path, data) {
-  let r = await fetch(
-    "/api/" + path,
-    data === undefined
-      ? {}
-      : {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: data instanceof File ? data : JSON.stringify(data),
-        },
-  );
-  let value = await r.json().catch(() => ({
-    detail: "تعذر الاتصال. افتح البرنامج من الكمبيوتر وجرب تاني.",
-  }));
-  if (!r.ok) throw Error(value.detail || "راجع العملية");
-  return value;
-}
-function photo(file, cb) {
-  if (!file) return;
-  const pic = new Image();
-  pic.onload = () => {
-    let canvas = document.createElement("canvas"),
-      scale = Math.min(1, 900 / pic.width);
-    canvas.width = pic.width * scale;
-    canvas.height = pic.height * scale;
-    canvas.getContext("2d").drawImage(pic, 0, 0, canvas.width, canvas.height);
-    cb(canvas.toDataURL("image/jpeg", 0.81));
-    URL.revokeObjectURL(pic.src);
-  };
-  pic.src = URL.createObjectURL(file);
-}
 function App() {
   const [welcome, welcomeSet] = useState(!localStorage.malekIntro3);
   const [order, O] = useState({ kind: "بيع", rows: [] }),
@@ -139,24 +110,6 @@ function App() {
     [status, setStatus] = useState(null),
     [pairing, pairBusy] = useState(false);
 
-  useEffect(() => {
-    if (mobile) return;
-    let active = true;
-    async function check() {
-      try {
-        const data = await api("pair-status");
-        if (!active) return;
-        setStatus(data);
-        if (!data.active) setLink("");
-      } catch {}
-    }
-    check();
-    const timer = setInterval(check, 2000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [link]);
   const approval = useRef(null);
   const [undoEvent, UE] = useState(null);
   const [tab, T] = useState(0),
@@ -172,6 +125,24 @@ function App() {
     [locked, K] = useState(false),
     [recent, U] = useState(JSON.parse(localStorage.recent || "[]")),
     [all, A] = useState(false);
+  useEffect(() => {
+    if (mobile || info?.role !== "manager" || locked) return;
+    let active = true;
+    async function check() {
+      try {
+        const data = await api("pair-status");
+        if (!active) return;
+        setStatus(data);
+        if (!data.active) setLink("");
+      } catch {}
+    }
+    check();
+    const timer = setInterval(check, 2000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [link, info?.role, locked]);
   const bottom = useRef(),
     timer = useRef(),
     context = useRef([]),
@@ -263,13 +234,20 @@ function App() {
     try {
       let i = await api("info");
       if (version !== refreshSeq.current) return;
-      if(info&&info.draftId!==i.draftId){O({kind:"بيع",rows:[]});M([]);D(null);context.current=[];approval.current=null;go(0)}
+      if (info && info.draftId !== i.draftId) {
+        O({ kind: "بيع", rows: [] });
+        M([]);
+        D(null);
+        context.current = [];
+        approval.current = null;
+        go(0);
+      }
       I(i);
       document.title = i.shop.name;
       document.documentElement.style.setProperty("--shop", i.shop.color);
       K(false);
       if (first) {
-        const saved=i.chats.filter(x=>x.thread===topic.current)
+        const saved = i.chats.filter((x) => x.thread === topic.current);
         M(saved);
         context.current = saved.at(-1)?.ids || [];
       }
@@ -298,7 +276,7 @@ function App() {
   useEffect(() => {
     if (!info || tab === 2) return;
     const id = ++seq.current;
-    R({items:[],loading:true,count:0});
+    R({ items: [], loading: true, count: 0 });
     const t = setTimeout(
       () =>
         api("search", { ...filters, limit: tab === 0 ? 6 : 25 })
@@ -382,8 +360,12 @@ function App() {
     if (e && confirm("ترجع حركة " + e.op + " على " + name(e.after) + "؟"))
       save(e.after, "تراجع", { event: e.id });
   }
-const topic=useRef(sessionStorage.getItem('malekTopic')||crypto.randomUUID?.()||String(Math.random()));
-sessionStorage.setItem('malekTopic',topic.current);
+  const topic = useRef(
+    sessionStorage.getItem("malekTopic") ||
+      crypto.randomUUID?.() ||
+      String(Math.random()),
+  );
+  sessionStorage.setItem("malekTopic", topic.current);
   async function ask(text) {
     if (lockSend.current) return;
     if (busy || !text.trim()) return;
@@ -394,13 +376,14 @@ sessionStorage.setItem('malekTopic',topic.current);
     try {
       const m = await api("chat", {
         text,
-thread:topic.current,continue:true,
+        thread: topic.current,
+        continue: true,
         context: context.current,
         token: approval.current,
       });
       approval.current = m.token || null;
       if (m.changed) await refresh();
-if(m.batch)quick(m.kind||"أوامر",m.batch);
+      if (m.batch) quick(m.kind || "أوامر", m.batch);
 
       context.current = m.ids;
       M((prev) => [...prev.slice(0, -1), m]);
@@ -497,7 +480,9 @@ if(m.batch)quick(m.kind||"أوامر",m.batch);
     <form onSubmit={login} className="panel stack">
       <Lock />
       <h2>ملك الياباني</h2>
-{locked&&<input name="user" placeholder="اسم الموظف • سيبه فاضي للمدير"/>}
+      {locked && (
+        <input name="user" placeholder="اسم الموظف • سيبه فاضي للمدير" />
+      )}
       <input
         name="password"
         type="password"
@@ -628,64 +613,18 @@ if(m.batch)quick(m.kind||"أوامر",m.batch);
           (mobile ? "امسح كود الربط من الإعدادات" : "بنجهز قطع الغيار…")}
       </div>
     );
-  function card(x) {
-    const Icon = categories[x.cat] || Layers;
-    return (
-      <article key={x.id}>
-        <button className="product" onClick={() => open(x)}>
-          <span>
-            <strong>{x.name || "اسم ناقص"}</strong>
-            <small>
-              {[x.brand, x.origin].filter(Boolean).join(" · ") ||
-                "النوع غير محدد"}
-              <br />
-              {[x.vehicle, x.model, x.years].filter(Boolean).join(" ") || "—"}
-              <br />
-              <bdi>{x.code || "#" + x.id}</bdi>
-              {x.semantic
-                ? " • قريب في المعنى"
-                : x.similar
-                  ? " • اسم مشابه"
-                  : ""}{" "}
-              {x.place ? " • " + x.place : ""}
-            </small>
-          </span>
-        </button>
-        <b>{money(x.price)}</b>
-        <span className={"pill " + (!x.qty ? "empty" : x.qty < 3 ? "low" : "")}>
-          {x.qty == null ? "مراجعة" : x.qty === 0 ? "نفد" : x.qty + " متاح"}
-        </span>
-        <div className="flex adjust">
-          <button
-            aria-label="زيادة واحدة"
-            disabled={info.role !== "manager" || saving || x.qty == null}
-            onClick={() => D({ change: x, op: "زيادة", n: 1 })}
-          >
-            <Plus />
-          </button>
-          <b>{x.qty ?? "؟"}</b>
-          <button
-            aria-label="خصم واحدة"
-            disabled={info.role === "viewer" || saving || !x.qty}
-            onClick={() => D({ change: x, op: "خصم", n: 1 })}
-          >
-            <Minus />
-          </button>
-        </div>
-        <button
-          aria-label="مفضلة"
-          disabled={info.role !== "manager"}
-          className="plain"
-          onClick={() => save(x, "مفضلة")}
-        >
-          <Star
-            color={x.fav ? "#df930c" : "#889697"}
-            fill={x.fav ? "#ffcb51" : "none"}
-          />
-        </button>
-      </article>
-    );
-  }
+  const card = (x) => (
+    <PartCard
+      key={x.id}
+      x={x}
+      info={info}
+      saving={saving}
+      open={open}
+      save={save}
+      onChange={D}
+      money={money}
+    />
+  );
   const search = (
     <div className="search flex">
       <Search />
@@ -874,7 +813,8 @@ if(m.batch)quick(m.kind||"أوامر",m.batch);
         <h2>{x.name || "اسم ناقص"}</h2>
 
         <p>
-          {x.cat} / {x.sub} · #{x.id} {x.suggestedCategory&&<b>راجع التصنيف • {x.suggestedCategory}</b>}
+          {x.cat} / {x.sub} · #{x.id}{" "}
+          {x.suggestedCategory && <b>راجع التصنيف • {x.suggestedCategory}</b>}
         </p>
         <h3>
           {money(x.price)} · الرصيد {x.qty ?? "غير محدد"}
@@ -1013,11 +953,36 @@ if(m.batch)quick(m.kind||"أوامر",m.batch);
           )}
           <b>{info.shop.name}</b>
         </div>
-        <select className="mobileMenu32" aria-label="كل الأقسام" value={tab} onChange={e=>go(Number(e.target.value))}>{tabs.map((t,i)=>(mobile&&i===5)||(info.role!=="manager"&&![0,1,3,...(info.role==="seller"?[6]:[])].includes(i))?null:<option key={i} value={i}>{t}</option>)}</select>
-        <style>{'.mobileMenu32{display:none}@media(max-width:650px){aside .mobileMenu32{display:block;width:100%}aside nav{display:none!important}}'}</style>
+        <select
+          className="mobileMenu32"
+          aria-label="كل الأقسام"
+          value={tab}
+          onChange={(e) => go(Number(e.target.value))}
+        >
+          {tabs.map((t, i) =>
+            (mobile && i === 5) ||
+            (info.role !== "manager" &&
+              ![0, 1, 3, ...(info.role === "seller" ? [6] : [])].includes(
+                i,
+              )) ? null : (
+              <option key={i} value={i}>
+                {t}
+              </option>
+            ),
+          )}
+        </select>
+        <style>
+          {
+            ".mobileMenu32{display:none}@media(max-width:650px){aside .mobileMenu32{display:block;width:100%}aside nav{display:none!important}}"
+          }
+        </style>
         <nav>
           {tabs.map((t, i) => {
-if((mobile&&i===5)||(info.role!=="manager"&&![0,1,3,...(info.role==="seller"?[6]:[])].includes(i)))
+            if (
+              (mobile && i === 5) ||
+              (info.role !== "manager" &&
+                ![0, 1, 3, ...(info.role === "seller" ? [6] : [])].includes(i))
+            )
               return null;
             const Icon = icons[i];
             return (
@@ -1099,7 +1064,7 @@ if((mobile&&i===5)||(info.role!=="manager"&&![0,1,3,...(info.role==="seller"?[6]
             />
           </label>
         )}
-{tab===3&&!mobile&&info.role==="manager"&&(
+        {tab === 3 && !mobile && info.role === "manager" && (
           <div className="heading">
             <h2>طلبية المورد</h2>
 
@@ -1108,9 +1073,12 @@ if((mobile&&i===5)||(info.role!=="manager"&&![0,1,3,...(info.role==="seller"?[6]
             </a>
           </div>
         )}
-{tab===3&&!mobile&&info.role==="manager"&&<Alternatives api={api} refresh={refresh}/>}
+        {tab === 3 && !mobile && info.role === "manager" && (
+          <Alternatives api={api} refresh={refresh} />
+        )}
         {tab === 6 && (
-          <Order key={info.draftId}
+          <Order
+            key={info.draftId}
             api={api}
             notify={notify}
             info={info}
@@ -1255,7 +1223,11 @@ if((mobile&&i===5)||(info.role!=="manager"&&![0,1,3,...(info.role==="seller"?[6]
                 {select("cat", "كل الأقسام", info.cat)}
                 {select("sub", "القسم الفرعي", info.subs[filters.cat] || [])}
                 {select("origin", "المنشأ", info.origin)}
-{select("quality","جودة البيانات",["رصيد مجهول","سعر ناقص","كود مكرر"])}
+                {select("quality", "جودة البيانات", [
+                  "رصيد مجهول",
+                  "سعر ناقص",
+                  "كود مكرر",
+                ])}
                 {select("vehicle", "العربية", info.vehicle)}
                 {select("mode", "كل الحالات", [
                   "متاح",
@@ -1276,7 +1248,7 @@ if((mobile&&i===5)||(info.role!=="manager"&&![0,1,3,...(info.role==="seller"?[6]
                 <button onClick={() => tableMode(!table)}>
                   {table ? "شبكة" : "جدول"}
                 </button>
-                {!mobile && info.role==='manager' && (
+                {!mobile && info.role === "manager" && (
                   <a
                     href={
                       "/api/report?inventory=1&" + new URLSearchParams(filters)
@@ -1289,7 +1261,9 @@ if((mobile&&i===5)||(info.role!=="manager"&&![0,1,3,...(info.role==="seller"?[6]
               </div>
             </div>
             <div className="heading">
-              <h3>{results.loading?"جاري البحث…":results.count+" نتيجة"}</h3>
+              <h3>
+                {results.loading ? "جاري البحث…" : results.count + " نتيجة"}
+              </h3>
               <button onClick={() => group(!compact)}>
                 {compact ? "قائمة" : "تجميع الأنواع"}
               </button>
@@ -1314,9 +1288,18 @@ if((mobile&&i===5)||(info.role!=="manager"&&![0,1,3,...(info.role==="seller"?[6]
                     </details>
                   ))
                 : results.items.map(card)}
-              {!results.loading&&!results.items.length && <p>مفيش قطع مطابقة</p>}
+              {!results.loading && !results.items.length && (
+                <p>مفيش قطع مطابقة</p>
+              )}
             </div>
-{!!results.suggestions?.length&&<details className="panel"><summary>اقتراحات قريبة للمراجعة • خارج عدد التطابقات</summary><div className="products cards3">{results.suggestions.map(card)}</div></details>}
+            {!!results.suggestions?.length && (
+              <details className="panel">
+                <summary>اقتراحات قريبة للمراجعة • خارج عدد التطابقات</summary>
+                <div className="products cards3">
+                  {results.suggestions.map(card)}
+                </div>
+              </details>
+            )}
             {tab === 0 && recent.length > 0 && (
               <div className="flex wrap">
                 <Clock />
@@ -1360,8 +1343,9 @@ if((mobile&&i===5)||(info.role!=="manager"&&![0,1,3,...(info.role==="seller"?[6]
               <button
                 onClick={() => {
                   M([]);
-topic.current=crypto.randomUUID?.()||String(Math.random());
-sessionStorage.setItem('malekTopic',topic.current);
+                  topic.current =
+                    crypto.randomUUID?.() || String(Math.random());
+                  sessionStorage.setItem("malekTopic", topic.current);
                   context.current = [];
                   approval.current = null;
                 }}
@@ -1406,8 +1390,23 @@ sessionStorage.setItem('malekTopic',topic.current);
                           </button>
                         </div>
                       )}
-                      {m.lookup&&m.count>m.items?.length&&<button onClick={()=>go(1,m.lookup)}>افتح كل النتائج</button>}{m.count>0&&<small>عرض {m.items?.length||0} من {m.count}</small>}<ChatCards items={m.items} choose={(x) => choose(x, m)} />
-{!!m.suggestions?.length&&<details><summary>أسماء قريبة غير مؤكدة</summary><ChatCards items={m.suggestions} choose={open}/></details>}
+                      {m.lookup && m.count > m.items?.length && (
+                        <button onClick={() => go(1, m.lookup)}>
+                          افتح كل النتائج
+                        </button>
+                      )}
+                      {m.count > 0 && (
+                        <small>
+                          عرض {m.items?.length || 0} من {m.count}
+                        </small>
+                      )}
+                      <ChatCards items={m.items} choose={(x) => choose(x, m)} />
+                      {!!m.suggestions?.length && (
+                        <details>
+                          <summary>أسماء قريبة غير مؤكدة</summary>
+                          <ChatCards items={m.suggestions} choose={open} />
+                        </details>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1452,7 +1451,7 @@ sessionStorage.setItem('malekTopic',topic.current);
         )}
         {tab === 4 && (
           <div className="panel stack">
-<Audit api={api} rows={info.history}>
+            <Audit api={api} rows={info.history}>
               {(e) => (
                 <div className="flex event" key={e.id}>
                   <div>
@@ -1460,9 +1459,13 @@ sessionStorage.setItem('malekTopic',topic.current);
                       {e.device} {e.kind} {e.invoice} {e.op} · {name(e.after)}
                     </b>
                     <small>
-                      #{e.id} · {e.clockWarning&&"⚠ راجع ساعة الجهاز • "}{dateLabel(e.occurredAt || (e.uuid ? null : e.time))} {e.uuid&&" • ترحيل "+dateLabel(e.syncedAt||e.time)} {e.documentDate&&" • مستند "+dateLabel(e.documentDate)} · الرصيد {e.before?.qty ?? "؟"} ←{" "}
-                      {e.after.qty ?? "؟"} · {money(e.before?.price)} ←{" "}
-                      {money(e.after.price)}
+                      #{e.id} · {e.clockWarning && "⚠ راجع ساعة الجهاز • "}
+                      {dateLabel(e.occurredAt || (e.uuid ? null : e.time))}{" "}
+                      {e.uuid && " • ترحيل " + dateLabel(e.syncedAt || e.time)}{" "}
+                      {e.documentDate &&
+                        " • مستند " + dateLabel(e.documentDate)}{" "}
+                      · الرصيد {e.before?.qty ?? "؟"} ← {e.after.qty ?? "؟"} ·{" "}
+                      {money(e.before?.price)} ← {money(e.after.price)}
                     </small>
                   </div>
                   <button onClick={() => undo(e)}>
@@ -1476,7 +1479,15 @@ sessionStorage.setItem('malekTopic',topic.current);
         )}
         {tab === 5 && (
           <div className="stack">
-<Admin31 api={api} go={go} order={o=>{O(o);go(6)}}/><Health api={api}/>
+            <Admin
+              api={api}
+              go={go}
+              order={(o) => {
+                O(o);
+                go(6);
+              }}
+            />
+            <Health api={api} />
             <div className="panel stack">
               <h2>ربط الموبايل</h2>
               {status?.requested && (

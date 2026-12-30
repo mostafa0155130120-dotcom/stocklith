@@ -1,3 +1,9 @@
+# Test suites
+
+Current test entrypoints live under `tests/unit`, `tests/integration`, `tests/e2e`, and `tests/benchmarks`. Historical V3 fixtures that reset fixed IDs have been removed from the active tree; their evidence remains below, and the scripts remain available in Git history at 3756bce. Never run historical scripts against a shop or a populated QA clone.
+
+---
+
 # 3.2 QA on the Windows development host
 
 Snapshot clone seeded with 11,811 parts and 17 log entries. No source credentials, writes or deployment to the shop. PostgreSQL 28663 and API 18643. Separate synthetic rows used for stock changes. Run only on a disposable clone. Tests require the development runtime, Playwright Chrome and Python with openpyxl. Run account32.cjs last because it enrolls a manager.

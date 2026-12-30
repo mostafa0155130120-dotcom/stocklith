@@ -1,3 +1,9 @@
+# Current source layout
+
+The repository now groups the installer and updater under `packaging/windows/`, and publisher tools under `packaging/publisher/`. Build a disposable stage using `scripts/build.py`; see [DEVELOPMENT.md](DEVELOPMENT.md). The V3.2 instructions and hashes below are historical, not instructions to install the unreviewed V3.3 candidate. Do not use new updater code with an old signed archive.
+
+---
+
 # 3.2 isolated candidate
 
 Use the trusted source update31.py from this revision, also delivered as update32.py, with Malek32.zip. The 3.1 procedure below applies with these two filenames replaced. Never apply to the developer app. No SQL schema change. New event properties are additive. The archive includes 19 allowlisted code and web files. Changed archive bytes were rejected. Apply and code rollback tested on a copy of the customer installation, retaining a data sentinel written after update. This is not a crash or database migration test.

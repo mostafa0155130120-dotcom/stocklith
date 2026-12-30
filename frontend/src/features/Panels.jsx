@@ -96,7 +96,7 @@ export function Health({ api }) {
     </details>
   );
 }
-export function Audit({api,rows,children}){
+export function Audit({ api, rows, children }) {
   const now = new Date(),
     day = new Date(now - now.getTimezoneOffset() * 60000)
       .toISOString()
@@ -105,14 +105,31 @@ export function Audit({api,rows,children}){
     [end, B] = useState(""),
     [kind, K] = useState(""),
     [q, Q] = useState("");
-const [page,P]=useState(0),[data,D]=useState({items:[],count:0})
-useEffect(()=>P(0),[start,end,kind,q])
-useEffect(()=>{let active=true;const id=setTimeout(()=>api("history",{start,end,kind,q,offset:page*40}).then(d=>{if(active)D(d)}).catch(err=>alert(err.message)),180);return()=>{active=false;clearTimeout(id)}},[start,end,kind,q,page,rows])
+  const [page, P] = useState(0),
+    [data, D] = useState({ items: [], count: null });
+  useEffect(() => P(0), [start, end, kind, q]);
+  useEffect(() => {
+    let active = true;
+    D({ items: [], count: null });
+    const id = setTimeout(
+      () =>
+        api("history", { start, end, kind, q, offset: page * 40 })
+          .then((d) => {
+            if (active) D(d);
+          })
+          .catch((err) => alert(err.message)),
+      180,
+    );
+    return () => {
+      active = false;
+      clearTimeout(id);
+    };
+  }, [start, end, kind, q, page, rows]);
   return (
     <>
       <div className="flex wrap">
         <input
-placeholder="بحث بالاسم أو الكود أو المسؤول"
+          placeholder="بحث بالاسم أو الكود أو المسؤول"
           value={q}
           onChange={(e) => Q(e.target.value)}
         />
@@ -147,7 +164,44 @@ placeholder="بحث بالاسم أو الكود أو المسؤول"
           تصدير الفترة
         </a>
       </div>
-<div className="flex wrap"><button onClick={()=>{A(day);B(day)}}>النهارده</button><button onClick={()=>{const d=new Date();d.setDate(d.getDate()-1);let y=new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,10);A(y);B(y)}}>امبارح</button><button disabled={!page} onClick={()=>P(page-1)}>السابق</button><b>{data.count} حركة • صفحة {page+1}</b><button disabled={(page+1)*40>=data.count} onClick={()=>P(page+1)}>التالي</button></div>{data.items.map(children)}
+      <div className="flex wrap">
+        <button
+          onClick={() => {
+            A(day);
+            B(day);
+          }}
+        >
+          النهارده
+        </button>
+        <button
+          onClick={() => {
+            const d = new Date();
+            d.setDate(d.getDate() - 1);
+            let y = new Date(+d - d.getTimezoneOffset() * 60000)
+              .toISOString()
+              .slice(0, 10);
+            A(y);
+            B(y);
+          }}
+        >
+          امبارح
+        </button>
+        <button disabled={!page} onClick={() => P(page - 1)}>
+          السابق
+        </button>
+        <b>
+          {data.count == null
+            ? "جاري تحميل السجل…"
+            : data.count + " حركة • صفحة " + (page + 1)}
+        </b>
+        <button
+          disabled={(page + 1) * 40 >= data.count}
+          onClick={() => P(page + 1)}
+        >
+          التالي
+        </button>
+      </div>
+      {data.items.map(children)}
     </>
   );
 }
@@ -196,7 +250,11 @@ export function Importer({ data, api, done }) {
       <h2>{r.restore ? "مراجعة الاسترجاع" : "مراجعة الاستيراد"}</h2>
       {r.restore ? (
         <p>
-          {r.legacy?"نسخة قديمة بدون بصمة.":"تم التحقق من البصمة. بيانات المحل هتتحدث والحسابات والأجهزة هتفضل محلية."} {r.chats} محادثة و{r.bills} فاتورة. هتستبدل المخزون بـ {r.count} صنف و{r.logs} حركة
+          {r.legacy
+            ? "نسخة قديمة بدون بصمة."
+            : "تم التحقق من البصمة. بيانات المحل هتتحدث والحسابات والأجهزة هتفضل محلية."}{" "}
+          {r.chats} محادثة و{r.bills} فاتورة. هتستبدل المخزون بـ {r.count} صنف و
+          {r.logs} حركة
         </p>
       ) : (
         <>
