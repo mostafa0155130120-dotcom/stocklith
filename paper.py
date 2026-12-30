@@ -60,9 +60,9 @@ def parse(tsv):
         numbers=[]
         for x,_,_,word in words:
             token=word.lower().strip('.:')
-            if token in ('qty','quantity','count','الكمية','الكميه','العدد','عدد','كمية'):headers['qty']=x
-            if token in ('price','سعر','سعرالوحدة','السعر'):headers['cost']=x
-            if token in ('total','الاجمالي','الإجمالي'):headers['total']=x
+            if token in ('qty','qnty','qty.','quantity','count','quant','units','الكمية','الكميه','العدد','عدد','كمية'):headers['qty']=x
+            if token in ('price','cost','rate','unitprice','سعر','سعرالوحدة','السعر','تكلفة','سعرالوحده'):headers['cost']=x
+            if token in ('total','amount','subtotal','الاجمالي','الإجمالي','الاجمالى','القيمة'):headers['total']=x
             if re.fullmatch(r'\d+(?:\.\d+)?',word.replace(',','')):
                 numbers.append((x,float(word.replace(',',''))))
         if len(numbers)<3:continue
@@ -94,6 +94,98 @@ def parse(tsv):
                              top=min(w[1] for w in words),bottom=max(w[2] for w in words),
                              text=' '.join(w[3] for w in words)))
     return rows
+
+def printed_numbers(image):
+    """Conservative second opinion for separated Arabic-Indic glyphs on printed forms."""
+    from PIL import ImageFont,ImageDraw
+    def spans(mask,gap):
+        ids=np.flatnonzero(mask)
+        return [(int(s[0]),int(s[-1])+1) for s in np.split(ids,np.where(np.diff(ids)>gap)[0]+1) if len(s)]
+    def bounds(m):
+        y,x=np.where(m)
+        return m[y.min():y.max()+1,x.min():x.max()+1]
+    def vector(m):
+        h,w=m.shape
+        t=np.asarray(Image.fromarray(m.astype('uint8')*255).resize((16,24)),dtype=float)/255
+        return np.r_[t.flatten(),np.log(w/h)*5]
+    templates=[];labels=[]
+    for face in ['arialbd','arial','tahomabd','tahoma','segoeui']:
+        try:font=ImageFont.truetype('C:/Windows/Fonts/'+face+'.ttf',52)
+        except OSError:continue
+        for c in '٠١٢٣٤٥٦٧٨٩٫٬-':
+            im=Image.new('L',(100,110))
+            ImageDraw.Draw(im).text((10,10),c,font=font,fill=255)
+            templates.append(vector(bounds(np.array(im)>128)))
+            labels.append(c)
+    if not templates:return []
+    templates=np.stack(templates)
+    a=np.asarray(image.convert('L'))<125
+    lines=spans(a.any(axis=1),5)
+    if len(lines)>140:return []
+    out=[]
+    for y,b in lines:
+        h=b-y
+        if h<10:continue
+        line=a[y:b]
+        groups=[]
+        for left,right in spans(line.any(axis=0),int(h*.61)):
+            chars=spans(line[:,left:right].any(axis=0),1)
+            if len(chars)>28:continue
+            digits=''
+            for x,z in chars:
+                m=bounds(line[:,left+x:left+z])
+                diff=np.mean((templates-vector(m))**2,axis=1)
+                i=diff.argmin()
+                char=labels[i]
+                if diff[i]>.10 or (char in '٠٫٬' and m.shape[0]>h*.55) or (char in '١٢٣٤٥٦٧٨٩' and m.shape[0]<h*.36):digits=digits+'?';continue
+                digits+=char
+            digits=digits.strip('?')
+            if '?' in digits:continue
+            if digits=='٠' and groups and left-last<h*.65:groups[-1]=(groups[-1][0],groups[-1][1]+'0')
+            elif digits:groups.append((left,digits.translate(str.maketrans('٠١٢٣٤٥٦٧٨٩٫٬','0123456789.,'))))
+            last=right
+        if groups:out.append((y,b,groups))
+    return out
+
+def printed_rows(img,tsv,catalog):
+    import itertools
+    original=[]
+    for line in tsv.splitlines():
+        row=line.split('\t')
+        if len(row)==12 and row[0]=='5':
+            original.append((int(row[6]),int(row[7])+int(row[9])/2,row[11].strip('\u200e\u200f :')))
+    headers={}
+    for x,y,w in original:
+        if w in ('العدد','الكمية','كمية','العد','الكميةالعدد'):headers['qty']=x
+        if w in ('السعر','سعر','سعرالوحدة'):headers['cost']=x
+        if w in ('الإجمالي','الاجمالي','اجمالي'):headers.setdefault('total',x)
+    rows=[];meta={}
+    for top,bottom,fields in printed_numbers(img):
+        words=' '.join(w for x,y,w in original if top-4<=y<=bottom+4)
+        numbers=[];code=''
+        for x,val in fields:
+            if re.fullmatch(r'\d{4}-\d{2}-\d{2}|\d{2}-\d{2}-\d{4}',val):
+                meta['date']=val;continue
+            if re.fullmatch(r'\d+-\d+',val):
+                rev='-'.join(reversed(val.split('-')))
+                code=rev if rev in catalog.codes and val not in catalog.codes else val
+            if re.fullmatch(r'(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?',val):
+                numbers.append((x,float(val.replace(',',''))))
+        if len(numbers)==1:
+            n=numbers[0][1]
+            if 'فاتور' in words and n.is_integer():meta['number']=str(int(n))
+            if 'جمال' in words:meta['total']=str(n)
+        if len(numbers)!=3 or 'qty' not in headers or 'cost' not in headers:continue
+        candidates=[]
+        for (x,q),(y,c),(z,t) in itertools.permutations(numbers):
+            if q<=0 or not q.is_integer() or c<=0 or abs(q*c-t)>.005:continue
+            dist=abs(x-headers['qty'])+abs(y-headers['cost'])+abs(z-headers.get('total',z))
+            candidates.append((dist,int(q),c,t))
+        if not candidates:continue
+        dist,q,c,t=min(candidates)
+        if dist>img.width*.15:continue
+        rows.append(dict(top=top,bottom=bottom,qty=q,cost=c,total=t,text=code+' '+words,located=True,printed=True))
+    return rows,meta
 
 def scan(image):
     from vision31 import recognize

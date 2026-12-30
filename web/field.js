@@ -105,6 +105,17 @@ function render() {
     " صورة";
   $("last").textContent = "آخر مزامنة " + (book.last || "لسه ما حصلتش");
   $("queue").textContent = "الحركات المعلقة";
+  for(const e of book.events.filter(x=>x.error)){
+    const now=book.items[e.id]
+    if(!now||now.archived||book.events.find(x=>x.id===e.id)!==e)continue
+    button("queue","راجع "+now.name+" وأعد الإرسال",()=>run(async()=>{
+      const msg=["القديم",e.oldQty??"؟","بسعر",e.oldPrice??"؟","الحالي",now.qty??"؟","بسعر",now.price??"؟","الطلب",e.op,e.n??e.price].join(" ")
+      if(confirm(msg+" • تعتمد الطلب على الرصيد الحالي؟")){
+        await commit({...book,events:book.events.map(x=>x.uuid===e.uuid?{...x,uuid:crypto.randomUUID(),rev:now.rev,oldQty:now.qty,oldPrice:now.price,error:null}:x)})
+        await sync()
+      }
+    }))
+  }
   $("photos").hidden = book.role !== "manager";
   $("pics").replaceChildren();
   for (const e of book.events)
@@ -116,7 +127,7 @@ function render() {
         " · " +
         (book.items[e.id]?.name || e.id) +
         (e.unit ? " شراء " + e.unit : "") +
-        (e.error ? " • " + e.error : "") +
+        (e.error ? " • " + e.error+" • الحالي "+book.items[e.id]?.qty+" بسعر "+book.items[e.id]?.price : "") +
         " ×",
       () =>
         run(async () => {
@@ -142,6 +153,20 @@ function render() {
     draft.placeholder="مسودة الفاتورة • راجع الأرقام قبل الاعتماد"
     draft.value=p.draft||""
     $("pics").append(draft)
+    const extracted=document.createElement('div')
+    function inspectRows(){
+      const lines=draft.value.replace(/[٠-٩]/g,n=>'٠١٢٣٤٥٦٧٨٩'.indexOf(n)).replace(/٫/g,'.').replace(/٬|,(?=\d{3}\b)/g,'').split(/\n/)
+      extracted.replaceChildren()
+      for(const line of lines){
+        const parts=line.trim().match(/^(.+?)\s+(\d+)\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)$/)
+        if(!parts)continue
+        const row=document.createElement('p')
+        row.textContent=parts[1]+' • عدد محتمل '+parts[2]+' × '+parts[3]+' = '+parts[4]+(Math.abs(parts[2]*parts[3]-parts[4])<.005?' • طابق الأعمدة':' • الإجمالي مختلف')
+        extracted.append(row)
+      }
+      if(!extracted.childElementCount)extracted.textContent='لم أتحقق من البنود • راجع الصورة واكتب كل بند في سطر'
+    }
+    draft.oninput=inspectRows;inspectRows();$("pics").append(extracted)
     button("pics","اقرأ على الجهاز",()=>run(async()=>{
       notice("بقرأ من الجهاز • الصورة محفوظة")
       const worker=await Tesseract.createWorker(["eng","ara"],1,{
@@ -153,13 +178,14 @@ function render() {
         await worker.setParameters({tessedit_pageseg_mode:"6"})
         const {data}=await worker.recognize(p.data)
         if(!data.text.trim())throw Error("الصورة محفوظة. راجع الإضاءة أو اكتب البنود")
-        const value=(draft.value+"\n"+data.text).trim().slice(0,3000)
+        const value=data.text.trim()
+        if(draft.value.trim()&&draft.value.trim()!==value&&!confirm("استبدال المسودة بالقراءة الجديدة؟ إلغاء يحتفظ بتعديلاتك"))return
         await commit({...book,photos:book.photos.map(x=>x.uuid===p.uuid?{...x,draft:value,sent:false}:x)})
         notice("مسودة فقط • راجع العدد وسعر الوحدة والإجمالي")
       }finally{await worker.terminate()}
     }))
     button("pics","حفظ تعديل المسودة",()=>run(async()=>{
-      await commit({...book,photos:book.photos.map(x=>x.uuid===p.uuid?{...x,draft:draft.value.slice(0,3000),sent:false}:x)})
+      await commit({...book,photos:book.photos.map(x=>x.uuid===p.uuid?{...x,draft:draft.value,sent:false}:x)})
       notice("اتحفظت المسودة")
     }))
     button("pics", "إزالة بعد المراجعة", () =>
@@ -176,7 +202,7 @@ function render() {
   search();
 }
 let cap=12,idx=[],origins=[]
-const normalize=x=>String(x||"").toLowerCase().replace(/[أإآ]/g,"ا").replace(/ى/g,"ي").replace(/ة/g,"ه").replace(/[\u064b-\u065f]/g,"").replace(/تيوتا|تويتا/g,"تويوتا").replace(/طلمبه/g,"طرمبه").replace(/كلاتش/g,"دبرياج").replace(/ديسك/g,"دسك").replace(/[^a-z0-9ء-ي]+/g," ").trim()
+const normalize=x=>String(x||"").toLowerCase().replace(/[أإآ]/g,"ا").replace(/ى/g,"ي").replace(/ة/g,"ه").replace(/[\u064b-\u065f]/g,"").replace(/تيوتا|تويتا/g,"تويوتا").replace(/هاي اس|هياس/g,"هايس").replace(/هاي لوكس/g,"هايلوكس").replace(/(^| )ميه(?= |$)/g,"$1مياه").replace(/طلمبه/g,"طرمبه").replace(/كلاتش/g,"دبرياج").replace(/ديسك/g,"دسك").replace(/[^a-z0-9ء-ي]+/g," ").trim()
 function expected(item){
  let x={...item}
  for(let e of book.events.filter(e=>e.id===x.id)){
@@ -192,7 +218,7 @@ function closeWord(a,b){if(a.length<5||Math.abs(a.length-b.length)>1||/\d/.test(
 function search(){
  const q=normalize($("query").value),tokens=q.split(" ").filter(Boolean)
  if(idx.source!==book.items){
-   idx=Object.values(book.items).filter(x=>!x.archived).map(x=>({x,text:normalize([x.name,x.code,x.vehicle,x.brand,x.origin,x.country,x.model,x.years,x.alias].join(" "))}))
+   idx=Object.values(book.items).filter(x=>!x.archived).map(x=>({x,text:normalize([x.name.replace(/\b((?:19|20)\d\d)\s*[-–—/]\s*((?:19|20)\d\d)\b/g,(m,a,b)=>b>=a&&b-a<50?Array.from({length:b-a+1},(_,i)=>Number(a)+i).join(' '):m),normalize(x.code).replaceAll(' ',''),x.code,x.vehicle,x.brand,x.origin,x.country,x.model,x.years,x.alias].join(" "))}))
    idx.source=book.items
    const saved=$("country").value
    origins=[...new Set(idx.map(r=>r.x.country).filter(Boolean))].sort()
@@ -205,7 +231,7 @@ function search(){
    if(selectedOrigin&&x.country!==selectedOrigin)continue
    const exact=tokens.every(w=>text.includes(w))
    if(!exact&&!tokens.every(w=>text.includes(w)||text.split(" ").some(v=>closeWord(w,v))))continue
-   found.push({x,rank:q&&normalize(x.code)===q?0:exact?1:2})
+   found.push({x,rank:q&&normalize(x.code).replaceAll(" ","")===q.replaceAll(" ","")?0:exact?1:2})
  }
  found.sort((a,b)=>a.rank-b.rank)
  $("list").replaceChildren();$("more").hidden=found.length<=cap
@@ -261,7 +287,7 @@ if(x.blocked||expected(book.items[x.id]).rev!==x.rev)throw Error('راجع تع�
       throw Error("راجع القيمة والرصيد");
     const row = {
       uuid: crypto.randomUUID(), occurredAt:new Date().toISOString(),
-      op,
+      op,oldQty:x.qty,oldPrice:x.price,
       id: x.id,
       rev: x.rev,
       [op === "سعر" ? "price" : "n"]: v,
@@ -375,7 +401,7 @@ if(!imgfile||imgfile.size>5500000)throw Error('الصورة كبيرة، قرّ�
     });
     await commit({
       ...book,
-      photos: [...book.photos, { data, uuid: crypto.randomUUID(),draft:$("notes").value.slice(0,3000) }],
+      photos: [...book.photos, { data, uuid: crypto.randomUUID(),draft:$("notes").value }],
     });
     $("file").value = "";
     notice("الصورة محفوظة في انتظار المزامنة");

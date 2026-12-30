@@ -17,10 +17,10 @@ export function Admin31({api,go,order}){
 }
 export function Alternatives({api,refresh}){
  const [groups,G]=useState([]),[chosen,S]=useState({})
- function load(){api('families').then(G).catch(e=>alert(e.message))}
+ function load(more=false){api('families?offset='+(more?groups.length:0)).then(v=>G(more?[...groups,...v]:v)).catch(e=>alert(e.message))}
  useEffect(load,[])
  return <details className="panel"><summary>بدائل محتملة • محتاجة تأكيد التوافق ({groups.length})</summary><p>طابق العربية والموديل والمقاس بنفسك. الربط بيجمع حد النقص بس، وكل سعر ورصيد مستقل.</p>
- {groups.map(g=><details key={g[0].id}><summary>{g[0].name} • {g.length} أنواع</summary>{g.map(x=><label key={x.id} style={{display:'block'}}><input type="checkbox" onChange={e=>S({...chosen,[x.id]:e.target.checked})}/> #{x.id} {x.code} {x.brand} {x.vehicle} {x.years} · الرصيد {x.qty??'؟'}</label>)}<button onClick={async()=>{const rows=g.filter(x=>chosen[x.id]).map(({id,rev})=>({id,rev}));if(rows.length>=2&&confirm('اتأكدت إن '+rows.length+' أصناف بدائل لبعض؟'))try{await api('families',{rows,confirm:true});load();refresh()}catch(e){alert(e.message)}}}>تأكيد البدائل المختارة</button></details>)}</details>
+ <button onClick={()=>load(true)}>عرض مجموعات تانية</button>{groups.map(g=><details key={g[0].id}><summary>{g[0].name} • {g.length} أنواع</summary>{g.map(x=><label key={x.id} style={{display:'block'}}><input type="checkbox" onChange={e=>S({...chosen,[x.id]:e.target.checked})}/> #{x.id} {x.code} {x.brand} {x.vehicle} {x.years} · الرصيد {x.qty??'؟'}</label>)}<button onClick={async()=>{const rows=g.filter(x=>chosen[x.id]).map(({id,rev})=>({id,rev}));if(rows.length>=2&&confirm('اتأكدت إن '+rows.length+' أصناف بدائل لبعض؟'))try{await api('families',{rows,confirm:true});load();refresh()}catch(e){alert(e.message)}}}>تأكيد البدائل المختارة</button></details>)}</details>
 }
 export function draftDB(key,value){
  return new Promise((ok,no)=>{let r=indexedDB.open('malek-drafts',1);r.onupgradeneeded=()=>r.result.createObjectStore('orders');r.onerror=no;r.onsuccess=()=>{let db=r.result,t=db.transaction('orders','readwrite'),s=t.objectStore('orders'),a=value===undefined?s.get(key):value===null?s.delete(key):s.put(value,key);t.oncomplete=()=>{db.close();ok(a.result)};t.onabort=no}})

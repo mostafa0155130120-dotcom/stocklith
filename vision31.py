@@ -58,6 +58,14 @@ def extract(s,photo,deep=False):
         return m[1].strip() if m else ''
     text=re.sub(r'(?<=\d),(?=\d{3}(?:\D|$))','',text)
     data=dict(digest=hashlib.sha256(raw).hexdigest(),supplier=get(r'^(?:supplier|vendor|المورد|اسم المورد)[ :\-]+([^\n]{2,70})'),number=get(r'(?:Invoice(?: No\.?)?|رقم الفاتور[ةه]|فاتور[ةه])[ #:\-]+([0-9A-Za-z/_-]+)'),date=get(r'(\d{1,4}[./-]\d{1,2}[./-]\d{2,4})'),discount=get(r'(?:discount|خصم)[ :]+([\d.]+)'),tax=get(r'(?:vat|tax|ضريب[ةه])[ :]+([\d.]+)'),total=get(r'^(?:grand total|total|الإجمالي|الاجمالي)[ :]+([\d.]+)'),lines=[],issues=[])
+    if not rows and re.search('[ء-ي]',text):
+        try:
+            rows,meta=p.printed_rows(img,result['tsv'],s.brain.catalog)
+            if rows:
+                data.update(number='',total='',date='')
+                data.update(meta)
+                data['issues'].append('قراءة أرقام مطبوعة • راجع ترتيب الكود والعناوين والأرقام من الصورة')
+        except (ValueError,IndexError,OSError):rows=[]
     if data['date']:
         import guard31
         try:data['date']=guard31.date(data['date'])
@@ -72,7 +80,12 @@ def extract(s,photo,deep=False):
         name=' '.join(w for w in words if w!=code and not re.fullmatch('[0-9.,]+',w))
         proof['crop']=p.jpeg(img.crop((0,max(0,proof['top']-10),img.width,min(img.height,proof['bottom']+10))))
         ok=proof['located'] and proof['qty']!=proof['cost']
-        data['lines'].append(dict(name=name,code=code,qty=proof['qty'] if ok else '',cost=proof['cost'] if ok else '',total=proof['total'],proof=proof,confidence='العناوين متطابقة' if ok else 'ترتيب غير مؤكد',warning=not ok))
+        data['lines'].append(dict(name=name,code=code,qty=proof['qty'] if ok else '',cost=proof['cost'] if ok else '',total=proof['total'],proof=proof,confidence='العناوين متطابقة' if ok else 'ترتيب غير مؤكد',warning=not ok or proof.get('printed',False)))
+    data['incomplete']=not rows or any(x['warning'] for x in data['lines'])
+    if data['incomplete']:data['issues'].append('قراءة غير مكتملة • راجع العدد وسعر الوحدة من الأصل')
+    if not rows:
+        data['unverified']={k:data[k] for k in ('total','number')}
+        data['number']=data['total']=''
     if not rows:data['issues'].append('مقدرتش أحدد الأعمدة. جرّب مراجعة الرؤية أو إدخال يدوي.')
     if not data['supplier']:data['issues'].append('راجع اسم المورد.')
     if not data['total']:data['issues'].append('اكتب إجمالي الورقة للتأكد.')

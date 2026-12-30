@@ -263,6 +263,7 @@ function App() {
     try {
       let i = await api("info");
       if (version !== refreshSeq.current) return;
+      if(info&&info.draftId!==i.draftId){O({kind:"بيع",rows:[]});M([]);D(null);context.current=[];approval.current=null;go(0)}
       I(i);
       document.title = i.shop.name;
       document.documentElement.style.setProperty("--shop", i.shop.color);
@@ -297,6 +298,7 @@ function App() {
   useEffect(() => {
     if (!info || tab === 2) return;
     const id = ++seq.current;
+    R({items:[],loading:true,count:0});
     const t = setTimeout(
       () =>
         api("search", { ...filters, limit: tab === 0 ? 6 : 25 })
@@ -872,7 +874,7 @@ if(m.batch)quick(m.kind||"أوامر",m.batch);
         <h2>{x.name || "اسم ناقص"}</h2>
 
         <p>
-          {x.cat} / {x.sub} · #{x.id}
+          {x.cat} / {x.sub} · #{x.id} {x.suggestedCategory&&<b>راجع التصنيف • {x.suggestedCategory}</b>}
         </p>
         <h3>
           {money(x.price)} · الرصيد {x.qty ?? "غير محدد"}
@@ -1011,6 +1013,8 @@ if(m.batch)quick(m.kind||"أوامر",m.batch);
           )}
           <b>{info.shop.name}</b>
         </div>
+        <select className="mobileMenu32" aria-label="كل الأقسام" value={tab} onChange={e=>go(Number(e.target.value))}>{tabs.map((t,i)=>(mobile&&i===5)||(info.role!=="manager"&&![0,1,3,...(info.role==="seller"?[6]:[])].includes(i))?null:<option key={i} value={i}>{t}</option>)}</select>
+        <style>{'.mobileMenu32{display:none}@media(max-width:650px){aside .mobileMenu32{display:block;width:100%}aside nav{display:none!important}}'}</style>
         <nav>
           {tabs.map((t, i) => {
 if((mobile&&i===5)||(info.role!=="manager"&&![0,1,3,...(info.role==="seller"?[6]:[])].includes(i)))
@@ -1106,7 +1110,7 @@ if((mobile&&i===5)||(info.role!=="manager"&&![0,1,3,...(info.role==="seller"?[6]
         )}
 {tab===3&&!mobile&&info.role==="manager"&&<Alternatives api={api} refresh={refresh}/>}
         {tab === 6 && (
-          <Order
+          <Order key={info.draftId}
             api={api}
             notify={notify}
             info={info}
@@ -1285,7 +1289,7 @@ if((mobile&&i===5)||(info.role!=="manager"&&![0,1,3,...(info.role==="seller"?[6]
               </div>
             </div>
             <div className="heading">
-              <h3>{results.count} نتيجة</h3>
+              <h3>{results.loading?"جاري البحث…":results.count+" نتيجة"}</h3>
               <button onClick={() => group(!compact)}>
                 {compact ? "قائمة" : "تجميع الأنواع"}
               </button>
@@ -1310,7 +1314,7 @@ if((mobile&&i===5)||(info.role!=="manager"&&![0,1,3,...(info.role==="seller"?[6]
                     </details>
                   ))
                 : results.items.map(card)}
-              {!results.items.length && <p>مفيش قطع مطابقة</p>}
+              {!results.loading&&!results.items.length && <p>مفيش قطع مطابقة</p>}
             </div>
 {!!results.suggestions?.length&&<details className="panel"><summary>اقتراحات قريبة للمراجعة • خارج عدد التطابقات</summary><div className="products cards3">{results.suggestions.map(card)}</div></details>}
             {tab === 0 && recent.length > 0 && (
@@ -1402,7 +1406,7 @@ sessionStorage.setItem('malekTopic',topic.current);
                           </button>
                         </div>
                       )}
-                      <ChatCards items={m.items} choose={(x) => choose(x, m)} />
+                      {m.lookup&&m.count>m.items?.length&&<button onClick={()=>go(1,m.lookup)}>افتح كل النتائج</button>}{m.count>0&&<small>عرض {m.items?.length||0} من {m.count}</small>}<ChatCards items={m.items} choose={(x) => choose(x, m)} />
 {!!m.suggestions?.length&&<details><summary>أسماء قريبة غير مؤكدة</summary><ChatCards items={m.suggestions} choose={open}/></details>}
                     </div>
                   )}
@@ -1456,7 +1460,7 @@ sessionStorage.setItem('malekTopic',topic.current);
                       {e.device} {e.kind} {e.invoice} {e.op} · {name(e.after)}
                     </b>
                     <small>
-                      #{e.id} · {dateLabel(e.occurredAt || (e.uuid ? null : e.time))} {e.uuid&&" • ترحيل "+dateLabel(e.syncedAt||e.time)} {e.documentDate&&" • مستند "+dateLabel(e.documentDate)} · الرصيد {e.before?.qty ?? "؟"} ←{" "}
+                      #{e.id} · {e.clockWarning&&"⚠ راجع ساعة الجهاز • "}{dateLabel(e.occurredAt || (e.uuid ? null : e.time))} {e.uuid&&" • ترحيل "+dateLabel(e.syncedAt||e.time)} {e.documentDate&&" • مستند "+dateLabel(e.documentDate)} · الرصيد {e.before?.qty ?? "؟"} ←{" "}
                       {e.after.qty ?? "؟"} · {money(e.before?.price)} ←{" "}
                       {money(e.after.price)}
                     </small>

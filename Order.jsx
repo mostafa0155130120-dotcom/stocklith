@@ -43,6 +43,7 @@ const options=q?matches:(r.choices||[]).filter(x=>!origin||!x.country||x.country
           : r.op || "زيادة";
   return (
     <div className={invoice ? "line stack" : "line stack smallLine"}>
+      {kind==="بيع"&&x&&<strong>الوحدة {money(x.price)} • الإجمالي {r.qty&&x.price?money(r.qty*x.price):"راجع العدد والسعر"}</strong>}
       <div className="flex wrap">
         <strong>
           {pos + 1}. {r.name || op} {r.code}{" "}
@@ -96,7 +97,7 @@ const options=q?matches:(r.choices||[]).filter(x=>!origin||!x.country||x.country
                 }
               >
                 {label(a)} • رصيد {a.qty ?? "؟"} • {money(a.price)}{" "}
-{a.codeConflict&&" • الكود مختلف "}
+{a.duplicateCode?" • الكود مكرر، راجع الوصف والعربية ":a.codeConflict&&" • الكود مختلف "}
                 {a.remembered
                   ? " • اخترته قبل كده لنفس المورد"
                   : a.similar
@@ -223,7 +224,7 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
     [zoom, Z] = useState(false);
   const invoice = kind === "توريد";
 const [phoneNote,note]=useState("");const [origin,setOrigin]=useState(""),[failed,setFailed]=useState([])
-const control=React.useRef(null),dk='transaction31:'+info.shop.name+':'+(info.user||'manager')
+const control=React.useRef(null),dk='transaction32:'+info.draftId
 useEffect(()=>{if(rows.length||pages.length)draftDB(dk,{kind,rows,head,pages,failed}).catch(()=>E("مساحة المسودة مش كفاية"))},[rows,kind,head,pages,failed])
 useEffect(()=>{
 let active=true
@@ -235,7 +236,7 @@ let active=true
 })().catch(e=>E(e.message));return()=>{active=false;control.current?.abort()}
 },[])
 async function analyze(images,indices,deep=false,fresh=false){
- const next=fresh?[]:rows.filter(x=>!indices.includes(x.page)),problems=[],meta=fresh?{}:{...head},bad=[]
+ const next=fresh?[]:[...rows],problems=[],meta=fresh?{}:{...head},bad=fresh?[]:failed.filter(i=>!indices.includes(i))
  control.current=new AbortController()
  for(const i of indices){
   if(control.current.signal.aborted){bad.push(i);continue}
@@ -246,12 +247,16 @@ async function analyze(images,indices,deep=false,fresh=false){
     if(!res.ok)throw Error(d.detail)
     if(d.duplicate)meta.duplicate=true
     if(d.number&&meta.number&&d.number!==meta.number)problems.push('رقم الفاتورة مختلف بين الصفحات')
-    for(const k of ['number','date','discount','supplier','tax','total'])if(d[k])meta[k]=d[k]
+    for(const k of ['number','date','discount','supplier','tax','total'])if(d[k]&&!meta[k])meta[k]=d[k]
     problems.push(...(d.issues||[]))
-    if(!d.lines.length){bad.push(i);continue}
+    if(!d.lines.length){if(!next.some(r=>r.page===i))bad.push(i);continue}
+    if(next.some(r=>r.page===i)){
+      if(!confirm('قراءة جديدة للصفحة '+(i+1)+' هتستبدل بنودها وتعديلاتها. تستبدلها؟'))continue
+      for(let j=next.length-1;j>=0;j--)if(next[j].page===i)next.splice(j,1)
+    }
     for(const row of d.lines)next.push({...row,page:i})
     R([...next]);H({...meta})
-  }catch(err){bad.push(i);problems.push('صفحة '+(i+1)+' • '+(err.name==='AbortError'?'وقفت القراءة':err.message))}
+  }catch(err){if(!next.some(r=>r.page===i))bad.push(i);problems.push('صفحة '+(i+1)+' • '+(err.name==='AbortError'?'وقفت القراءة':err.message))}
  }
  setFailed(bad);E(problems.join(' • '));setProgress('')
 }
@@ -331,7 +336,9 @@ draftDB(dk,null);setFailed([]);
       await analyze(photos,photos.map((_,i)=>i),false,true);});
 
   }
+  const unresolved=pages.map((_,i)=>i).filter(i=>!head.excluded?.[i]&&(failed.includes(i)||!rows.some(r=>r.page===i)))
   function prepare() {
+    if(invoice&&unresolved.length)return E("راجع كل الصفحات قبل التأكيد")
     run(async () => {
       const lines = rows.map((r) => ({
         id: r.item?.id,
@@ -339,7 +346,7 @@ draftDB(dk,null);setFailed([]);
         qty: r.qty === "" ? null : Number(r.qty),
         price: Number(r.price),
         cost: Number(r.cost),
-        reviewed: r.reviewed,
+        reviewed: r.reviewed,page:r.page,
         supplierText: r.code || r.name,
         op: r.op,
       }));
@@ -353,7 +360,7 @@ sale:head.sale,reason:head.reason,tax:head.tax,
           date: head.date,
           discount: head.discount,
           digest: head.digest,
-          pages,
+          pages,pageReviews:pages.map((_,i)=>head.excluded?.[i]?{state:"empty",reason:head.excluded[i]}:{state:"reviewed",count:rows.filter(r=>r.page===i).length}),
           declared: head.total,
           adjustment: head.adjustment,
         }),
@@ -522,7 +529,7 @@ sale:head.sale,reason:head.reason,tax:head.tax,
         </b>
       )}
 {kind==='مرتجع'&&<div className="panel flex wrap"><input type="number" placeholder="رقم حركة البيع من السجل" value={head.sale||''} onChange={e=>H({...head,sale:e.target.value})}/><input placeholder="أو سبب استثنائي واضح" value={head.reason||''} onChange={e=>H({...head,reason:e.target.value})}/></div>}
-{invoice&&!preview&&<div className="flex wrap"><b>{rows.length?'تمت مراجعة '+rows.filter(x=>x.reviewed).length+' من '+rows.length+' • المتبقي '+rows.filter(x=>!x.reviewed).length:'صوّر الفاتورة أو ضيف البنود يدوي'}</b>{failed.length>0&&<button disabled={busy} onClick={()=>run(()=>analyze(pages,failed))}>إعادة الصفحات المتوقفة ({failed.length})</button>}{pages.length>0&&<button disabled={busy} onClick={()=>confirm('استبدال قراءة الصفحة الحالية بمراجعة أبطأ؟')&&run(()=>analyze(pages,[pages.indexOf(photo)],true))}>مراجعة الصفحة بالرؤية</button>}</div>}
+{invoice&&!preview&&<div className="flex wrap"><b>{rows.length?'تمت مراجعة '+rows.filter(x=>x.reviewed).length+' من '+rows.length+' • المتبقي '+rows.filter(x=>!x.reviewed).length:'صوّر الفاتورة أو ضيف البنود يدوي'}</b>{unresolved.map(i=><button key={i} disabled={busy} onClick={()=>{P(pages[i]);if(rows.some(r=>r.page===i))return;const reason=prompt("استبعاد صفحة "+(i+1)+" بدون بنود بعد مراجعتها • اكتب السبب");if(reason?.trim().length>=8){H({...head,excluded:{...head.excluded,[i]:reason}});setFailed(failed.filter(n=>n!==i))}}}>صفحة {i+1} غير محسومة • راجعها</button>)}{failed.length>0&&<button disabled={busy} onClick={()=>run(()=>analyze(pages,failed))}>إعادة الصفحات المتوقفة ({failed.length})</button>}{pages.length>0&&<button disabled={busy} onClick={()=>confirm('استبدال قراءة الصفحة الحالية بمراجعة أبطأ؟')&&run(()=>analyze(pages,[pages.indexOf(photo)],true))}>مراجعة الصفحة بالرؤية</button>}</div>}
       {invoice&&phoneNote&&<p style={{whiteSpace:"pre-wrap"}}>مسودة الموبايل • {phoneNote}</p>}
 {error && <p className="warn">{error}</p>}
       <div className={photo ? "review" : "stack"}>
@@ -568,8 +575,10 @@ sale:head.sale,reason:head.reason,tax:head.tax,
                   {invoice ? " × " + money(r.cost) : ""}
                 </p>
               ))}
-              {["توريد", "بيع"].includes(kind) && (
-                <b>الإجمالي {money(preview.total)}</b>
+              {["توريد", "بيع","مرتجع"].includes(kind) && (<>
+                {preview.future&&<strong>تنبيه • تاريخ المستند في المستقبل</strong>}
+                {preview.pageReviews?.map((x,i)=><p key={i}>صفحة {i+1} • {x.reason||x.count+" بند تمت مراجعتهم"}</p>)}
+                <b>الإجمالي {money(preview.total)}</b></>
               )}
               {invoice &&
                 Math.abs(
@@ -677,7 +686,7 @@ draftDB(dk,null);
                 />
               ))}
               <div className="flex dock3">
-                <button disabled={busy} onClick={() => R([...rows, empty()])}>
+                <button disabled={busy} onClick={() => R([...rows, {...empty(),page:pages.indexOf(photo)}])}>
                   <Plus />
                   إضافة بند · F2
                 </button>
@@ -696,7 +705,7 @@ draftDB(dk,null);
                     busy ||
                     !rows.length ||
                     head.duplicate ||
-                    (invoice && rows.some((r) => !r.reviewed))
+                    (invoice && (unresolved.length>0 || rows.some((r) => !r.reviewed)))
                   }
                   className="green"
                   onClick={prepare}
