@@ -85,6 +85,7 @@ def extract(s, photo, deep=False):
         r["timing"] = {"vision": round(time.perf_counter() - start, 2)}
         return r
     result = recognize(img)
+    recognized = time.perf_counter()
     rows = p.parse(result["tsv"])
     text = (
         result["text"]
@@ -115,6 +116,8 @@ def extract(s, photo, deep=False):
             if not rows and printed:
                 data.update(number="", total="", date="")
                 data.update(meta)
+            elif printed and meta.get("total") and not data["total"]:
+                data["total"] = meta["total"]
             elif (
                 rows
                 and meta.get("date")
@@ -220,5 +223,9 @@ def extract(s, photo, deep=False):
         data["issues"].append("اكتب إجمالي الورقة للتأكد.")
     if min(img.size) < 480 or ImageStat.Stat(img).stddev[0] < 15:
         data["issues"].append("راجع الإضاءة ودقة الأرقام.")
-    data["timing"] = dict(enhance=round(start - t, 3), ocr=round(time.perf_counter() - start, 3))
+    data["timing"] = dict(
+        enhance=round(start - t, 3),
+        ocr=round(recognized - start, 3),
+        parse=round(time.perf_counter() - recognized, 3),
+    )
     return data
