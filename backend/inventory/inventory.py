@@ -504,7 +504,11 @@ def routes(app, s):
 
     @app.post("/api/field-photo")
     def upload_photo(b: dict):
-        s.require(b.get("shop") == (s.home / "sync-store").read_text(), "راجع هوية الدفتر")
+        s.require(
+            b.get("scope") == s.notebook_id()
+            and b.get("shop") == (s.home / "sync-store").read_text(),
+            "راجع هوية الدفتر",
+        )
         import base64
 
         raw = base64.b64decode(str(b.get("data", "")).split(",")[-1], validate=True)
@@ -670,6 +674,7 @@ def routes(app, s):
     @app.post("/api/sync3")
     def sync(b: dict):
         role = s.access.get()
+        s.require(b.get("scope", s.notebook_id()) == s.notebook_id(), "الدفتر لحساب مختلف")
         with s.lock:
             ack = []
             errors = []
@@ -688,6 +693,7 @@ def routes(app, s):
 
             grant = dict(
                 mobile=s.brain.owner.get() in s.pairing.devices,
+                scope=s.notebook_id(),
                 shop=shop,
                 role=role,
                 device=s.brain.owner.get(),
@@ -707,6 +713,15 @@ def routes(app, s):
                     and received["until"] > time.time(),
                     "ملف الحركة غير موثوق أو انتهت صلاحيته",
                 )
+                if not received["mobile"]:
+                    s.require(
+                        any(
+                            hashlib.sha256(token.encode()).hexdigest() == received["device"]
+                            and token in s.sessions
+                            for token in list(s.sessions)
+                        ),
+                        "الجلسة الأصلية منتهية",
+                    )
                 if received["mobile"]:
                     device = s.pairing.devices.get(received["device"])
                     s.require(

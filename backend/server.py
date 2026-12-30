@@ -1,4 +1,5 @@
 from pathlib import Path
+import hmac
 import sys, os, json, re, gzip, hashlib, secrets, subprocess, time, threading, io, datetime, webbrowser, urllib.request
 
 root = Path(__file__).resolve().parent
@@ -32,7 +33,7 @@ def database():
     return connect(
         home,
         tools,
-        (28666 - 10000 if port == 18643 else port + 20)
+        {18643: 18666, 18644: 18664, 18645: 18665}[port]
         if testing and "--isolated-qa" in sys.argv
         else port,
     )
@@ -400,7 +401,9 @@ async def auth(req, call):
         and req.headers.get("origin") != url
     ):
         return Response(status_code=403)
-    if req.url.path in ("/api/license", "/api/activate"):
+    if req.url.path == "/api/license" or (
+        req.url.path == "/api/activate" and not license_info["active"]
+    ):
         return await call(req)
     if not license_info["active"] and req.url.path.startswith("/api/"):
         return JSONResponse({"detail": "محتاج تفعيل"}, 403)
@@ -413,7 +416,14 @@ async def auth(req, call):
         if user["id"] != 1 and (
             req.url.path.startswith("/api/upload/restore")
             or req.url.path
-            in ("/api/staff", "/api/shop", "/api/backup", "/api/mobile", "/api/pair-status")
+            in (
+                "/api/staff",
+                "/api/shop",
+                "/api/backup",
+                "/api/mobile",
+                "/api/pair-status",
+                "/api/activate",
+            )
         ):
             return JSONResponse({"detail": "للصاحب فقط"}, 403)
         if req.method == "POST" and req.url.path != "/api/login":
@@ -434,6 +444,7 @@ async def auth(req, call):
                 "/api/version",
                 "/api/login",
                 "/api/sync3",
+                "/api/field-scope",
             )
             and not (
                 user["role"] == "seller"
@@ -441,7 +452,10 @@ async def auth(req, call):
             )
         ):
             return JSONResponse({"detail": "صلاحية المدير مطلوبة"}, 403)
-    return await call(req)
+    response = await call(req)
+    if req.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.post("/api/login")
@@ -455,6 +469,17 @@ def logout(req: Request):
     if sessions.get(req.cookies.get(cookie_name), {}).get("id") == 1:
         pairing.stop(forget=False)
     sessions.discard(req.cookies.get(cookie_name))
+
+
+def notebook_id():
+    return hashlib.sha256(
+        ((home / "shop-id").read_text() + ":" + principal.get()).encode()
+    ).hexdigest()
+
+
+@app.get("/api/field-scope")
+def field_scope():
+    return JSONResponse(dict(scope=notebook_id()), headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/info")
@@ -477,6 +502,9 @@ def info(req: Request):
         return dict(
             **facets,
             draftId=draft_id,
+            draftKey=hmac.new(
+                (home / "db.key").read_bytes(), ("order-draft:" + draft_id).encode(), "sha256"
+            ).hexdigest(),
             workspace=brain.owner.get(),
             owner=sessions.get(req.cookies.get(cookie_name), {}).get("id") == 1,
             user=actor.get(),

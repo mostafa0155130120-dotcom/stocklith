@@ -35,14 +35,14 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
     dk = "transaction32:" + info.draftId;
   useEffect(() => {
     if (rows.length || pages.length)
-      draftDB(dk, { kind, rows, head, pages, failed }).catch(() =>
+      draftDB(dk, { kind, rows, head, pages, failed },info.draftKey).catch(() =>
         E("مساحة المسودة مش كفاية"),
       );
   }, [rows, kind, head, pages, failed]);
   useEffect(() => {
     let active = true;
     (async () => {
-      const v = await draftDB(dk);
+      const v = await draftDB(dk,undefined,info.draftKey);
       if (!active) return;
       if (initial.received) {
         const draft = await api("draft/" + initial.received);

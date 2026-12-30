@@ -62,6 +62,7 @@ sync = next(x.endpoint for x in s.app.routes if x.path == "/api/sync3")
 report = next(x.endpoint for x in s.app.routes if x.path == "/api/report")
 with tempfile.TemporaryDirectory() as folder:
     s.home = Path(folder)
+    validation.initialize_identity(s.home)
     (s.home / "db.key").write_text("test-only")
     s.db = SimpleNamespace(transaction=contextlib.nullcontext)
     s.put = lambda *a: None

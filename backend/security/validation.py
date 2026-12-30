@@ -330,7 +330,9 @@ def login(s, b):
         salt = secrets.token_hex(16)
         user = dict(
             id=1,
-            uid=(user or {}).get("uid") or secrets.token_hex(16),
+            uid=(user.get("uid") or hashlib.sha256(user["salt"].encode()).hexdigest())
+            if user
+            else secrets.token_hex(16),
             salt=salt,
             hash=pw(b["new"], salt),
         )
