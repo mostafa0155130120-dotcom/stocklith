@@ -18,6 +18,7 @@ MODULES = (
     "ai/retrieval.py",
     "ai/followups.py",
     "security/validation.py",
+    "security/recovery.py",
     "security/mobile.py",
     "security/offline.py",
     "invoices/ocr.cjs",

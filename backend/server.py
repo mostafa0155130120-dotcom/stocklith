@@ -444,6 +444,7 @@ async def auth(req, call):
                 "/api/staff",
                 "/api/shop",
                 "/api/backup",
+                "/api/recovery",
                 "/api/mobile",
                 "/api/pair-status",
                 "/api/activate",
@@ -724,6 +725,19 @@ def write_change(b, event_id=None):
     put("part", x)
     put("log", e)
     return e
+
+
+@app.post("/api/recovery")
+def protected_backup(b: dict):
+    import recovery
+
+    try:
+        data = recovery.export_kit(sys.modules[__name__], b.get("phrase"))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return Response(
+        data, media_type="application/octet-stream", headers={"Cache-Control": "no-store"}
+    )
 
 
 @app.get("/api/backup")

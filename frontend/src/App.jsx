@@ -1,3 +1,4 @@
+import { RecoveryKit } from "./components/RecoveryKit";
 import { PartCard } from "./components/PartCard";
 import { api, photo } from "./services/client";
 import { Order } from "./features/Order";
@@ -1857,7 +1858,7 @@ function App() {
                   تصدير Excel
                 </a>
                 <a hidden={!info.owner} href="/api/backup" download="Malek.gz">
-                  نسخة احتياطية
+                  نسخة محلية غير مشفّرة لنفس التثبيت
                 </a>
               </div>
               <label>
@@ -1877,6 +1878,7 @@ function App() {
                 />
               </label>
             </div>
+            {info.owner && <RecoveryKit workspace={info.workspace} />}
             {info.owner && password}
             {info.locked && (
               <button
