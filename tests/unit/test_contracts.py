@@ -12,11 +12,16 @@ sys.path[:0] = [
 ]
 
 from contracts import canonical_code, parse_amount
-from followups import calculation, constraints
+from followups import calculation, constraints, stock_totals
 from release_files import FILES, MODULES, customer_code
 
 
 class DomainContracts(unittest.TestCase):
+    def test_stock_totals(self):
+        self.assertEqual(
+            stock_totals([2, None, 0, 5]), dict(matched=4, available=2, unknown=1, units=7)
+        )
+
     def test_arabic_decimal(self):
         self.assertEqual(parse_amount("١٬٢٥٠٫٥٠"), 1250.50)
         self.assertEqual(parse_amount("1,250.50"), 1250.50)

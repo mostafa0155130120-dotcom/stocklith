@@ -54,6 +54,17 @@ def constraints(text: str, prior: Constraints | None = None) -> Constraints:
     )
 
 
+def stock_totals(quantities: list[int | None]) -> dict[str, int]:
+    """Count variants and known units separately, including zero in known rows."""
+    known = [q for q in quantities if q is not None]
+    return dict(
+        matched=len(quantities),
+        units=sum(known),
+        available=sum(q > 0 for q in known),
+        unknown=len(quantities) - len(known),
+    )
+
+
 def calculation(text: str) -> int | None:
     m = re.search(
         r"\bلو (?:الزبون )?(?:خد|اخد|بعت|اشتري) (\d+) (?:بسعر|الواحده ب|الواحد ب) ?(\d+)\b", text
