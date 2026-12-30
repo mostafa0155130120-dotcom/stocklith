@@ -50,7 +50,9 @@ def search(catalog, s, q, filters, limit, offset, scope):
     if pool is None:
         pool = s.parts
     valid = []
-    exclude = set(normal(filters.get("exclude")).split())
+    excluded_words = normal(filters.get("exclude")).split()
+    excluded_origins = {aliases[w] for w in excluded_words if w in aliases}
+    exclude = {word(w) for w in excluded_words if w not in aliases}
     include = set(normal(filters.get("include")).split())
     for i in pool:
         if i not in s.parts or not catalog.valid(i, ent):
@@ -58,7 +60,11 @@ def search(catalog, s, q, filters, limit, offset, scope):
         x = s.parts[i]
         if filters.get("minQty") and (x["qty"] or 0) < int(filters["minQty"]):
             continue
-        if exclude & catalog.docs[i] or not include <= catalog.docs[i]:
+        if (
+            catalog.origins[i] in excluded_origins
+            or exclude & catalog.docs[i]
+            or not include <= catalog.docs[i]
+        ):
             continue
         if filters.get("below") and not (x.get("price") and x["price"] < float(filters["below"])):
             continue
@@ -84,6 +90,14 @@ def search(catalog, s, q, filters, limit, offset, scope):
             direct.append(dict(x, similar=False))
         elif len(near) < 6:
             near.append(x)
+    if code and len(direct) > 1:
+        # Prefer literal identity while preserving ambiguous canonical siblings.
+        direct.sort(
+            key=lambda x: (
+                normal(x["name"] + " " + str(x.get("code") or "")) != normal(q),
+                str(x.get("code", "")).strip().casefold() != q.strip().casefold(),
+            )
+        )
     if code and len(direct) > 1:
         for x in direct:
             x["duplicateCode"] = len(catalog.canonical.get(recode(x["code"]), ())) > 1

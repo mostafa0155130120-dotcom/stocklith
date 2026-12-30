@@ -65,7 +65,56 @@ def stock_totals(quantities: list[int | None]) -> dict[str, int]:
     )
 
 
+COUNTS = {
+    "واحد": 1,
+    "واحده": 1,
+    "قطعه": 1,
+    "قطعتين": 2,
+    "اتنين": 2,
+    "اثنين": 2,
+    "تلاته": 3,
+    "ثلاثه": 3,
+    "اربعه": 4,
+    "خمسه": 5,
+    "سته": 6,
+    "سبعه": 7,
+    "تمانيه": 8,
+    "تسعه": 9,
+    "عشره": 10,
+}
+
+
+def requested_quantity(text: str) -> int | None:
+    if not re.search(r"\b(?:منه|منها|يكفي|يكفوا|يكفيني)\b", text) or re.search(
+        "بسعر|جنيه|تحت|اقل|سعر", text
+    ):
+        return None
+    amounts = [
+        int(w) if w.isdecimal() else COUNTS[w]
+        for w in text.split()
+        if (w.isdecimal() and len(w) < 4) or w in COUNTS
+    ]
+    return amounts[0] if len(amounts) == 1 else None
+
+
+def split_exclusions(text: str) -> tuple[str, str]:
+    """Separate negative modifiers before identifying positive vehicle and origin slots."""
+    pattern = r"\b(?:سيبك من|مش قصدي|مش عايز|مش محتاج|مش|ماعدا|باستثناء)\s+(?:(?:اللي|بيركب|يركب|علي|بتاع)\s+)*(\w+)"
+    excluded = re.findall(pattern, text)
+    return (re.sub(pattern, " ", text).strip(), " ".join(excluded))
+
+
 def calculation(text: str) -> int | None:
+    if "لو" in text and "بسعر" in text:
+        before, after = text.split("بسعر", 1)
+        price = re.match(r"\s*(\d+)\b", after)
+        quantities = [
+            int(w) if w.isdecimal() else COUNTS[w]
+            for w in before.split()
+            if (w.isdecimal() and len(w) < 4) or w in COUNTS and w != "قطعه"
+        ]
+        if price and len(quantities) == 1:
+            return quantities[0] * int(price[1])
     m = re.search(
         r"\bلو (?:الزبون )?(?:خد|اخد|بعت|اشتري) (\d+) (?:بسعر|الواحده ب|الواحد ب) ?(\d+)\b", text
     )

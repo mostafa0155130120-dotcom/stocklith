@@ -54,7 +54,7 @@ aliases = {
     for w in normal(words).split()
     for v in (w, "ال" + w, w + "ه", "ال" + w + "ه")
 }
-aliases.update({"و" + k: v for k, v in list(aliases.items()) if k.startswith("ال")})
+aliases.update({"و" + k: v for k, v in list(aliases.items()) if k.startswith("ال") or len(k) > 2})
 
 
 def origin(x):
@@ -78,10 +78,12 @@ parts = (
     )
     - cars
 )
-cars.update("هايس هايلوكس فيجو يورفان ميكروباص مكروباص".split())
+cars.update("هايس هايلوكس ديمكس فيجو يورفان ميكروباص مكروباص".split())
 parts.update("ماستر واير رشاشات اسطوانه".split())
 dirs = {"يمين": "side", "شمال": "side", "امامي": "end", "خلفي": "end"}
 fix = {
+    "هايلكس": "هايلوكس",
+    "ديماكس": "ديمكس",
     "يميين": "يمين",
     "ايمن": "يمين",
     "الايمن": "يمين",
@@ -125,6 +127,11 @@ fix = {
 
 
 def word(w):
+    for prefix in ("ولل", "وبال", "وال", "لل", "بال", "ل", "و"):
+        if w.startswith(prefix):
+            stem = fix.get(w[len(prefix) :], w[len(prefix) :])
+            if stem in cars or stem in dirs or stem in parts:
+                return stem
     if w.startswith("و") and fix.get(w[1:], w[1:]) in parts:
         w = w[1:]
     if w.startswith("وال") and w[3:] in dirs.keys() | cars | parts:
@@ -274,7 +281,7 @@ def route(s, b: ChatRequest):
         prev = previous.get("filters", {})
     ctx = b.get("context", [])[:12]
     ctx = [i for i in ctx if type(i) == int and i in s.parts and not s.parts[i].get("archived")]
-    if not ctx and b.get("continue"):
+    if not ctx and b.get("continue", True):
         ctx = previous.get("ids", [])
     a = s.assistant
     norm = normal(msg)
@@ -307,13 +314,93 @@ def route(s, b: ChatRequest):
     if norm in ("موضوع جديد", "نبدا من جديد", "انسي اللي فات"):
         states.pop(key, None)
         return a.record(msg, "تمام، نبدأ من جديد.", op="دردشة")
-    if re.search(r"\b(?:متبعش|ماتبعش|متخصمش|متزودش|بلاش بيع|ما تبيعش|مش عايز ابيع|متعملش)\b", norm):
+    if re.search(
+        r"\b(?:متبعش|ماتبعش|متخصمش|متزودش|بلاش بيع|ما تبيعش|مش عايز ابيع|متعملش|متغيرش|مش هبيع|الغاء العمليه)\b",
+        norm,
+    ):
         return a.record(msg, "تمام، مفيش تعديل.", ids=ctx, op="إلغاء")
     if re.search(r"\b(?:نص|ونص|نصف|ربع)\b", norm) and re.search("بيع|بعت|خصم|زود", norm):
         return a.record(msg, "البيع بعدد قطع صحيح بس. مفيش تغيير.", ids=ctx, op="توضيح")
     amount = calculation(norm)
     if amount is not None:
         return a.record(msg, f"الحساب {amount} جنيه، من غير أي تغيير.", ids=ctx, op="حساب")
+    from followups import requested_quantity, split_exclusions
+
+    if re.search(r"\b(?:يركب|بيركب|ينفع|متوافق)\b", norm) and re.search(
+        "بدل|ثانيه|تانيه|تاني|بديل|من غير", norm
+    ):
+        return a.record(
+            msg,
+            "حدد العربية والموديل والسنة والكود. نتيجة البحث لوحدها مش تأكيد توافق.",
+            op="توضيح",
+            ids=ctx,
+        )
+    if "مش محدد" in norm:
+        return a.record(msg, "حدد العربية والسنة الأول عشان أراجع التوافق.", op="توضيح", ids=ctx)
+    negative = ""
+    if not action_words(norm):
+        positive, negative = split_exclusions(norm)
+        if negative:
+            clean = positive
+            ent = catalog.parse(clean)
+            social = None
+        clauses = re.split(r"\s+و(?=\S)", clean)
+        entities = [catalog.parse(c) for c in clauses]
+        if (
+            len(clauses) > 1
+            and all(e.get("part") and e.get("car") for e in entities)
+            and not negative
+        ):
+            if any(
+                len({d[k] for d in (catalog.parse(w) for w in c.split()) if k in d}) > 1
+                for c in clauses
+                for k in ("side", "end", "year", "car", "origin")
+            ):
+                return a.record(msg, "حدد كل عربية واتجاه في طلب لوحده.", op="توضيح")
+            combined = []
+            messages = []
+            for spec in entities:
+                query = " ".join(value for k, value in spec.items() if k != "origin")
+                result = s.search(query, dict(origin=spec.get("origin", "")), limit=6)
+                combined.extend(result["items"])
+                messages.append(f"{query} • {result['count']} تطابق")
+            states.pop(key, None)
+            return a.record(msg, "\n".join(messages), combined, op="بحث")
+    if not ent and ctx and not action_words(norm) and not negative:
+        need = (
+            None
+            if re.search(r"\b(?:بعت|خدت|اخدت|خصمت|زودت|نقصت|اشتريت|هيفضل|هيتبقي)\b", norm)
+            else requested_quantity(norm)
+        )
+        if len(ctx) == 1 and need is not None:
+            x = s.parts[ctx[0]]
+            qty = x["qty"]
+            answer = (
+                "الرصيد مش مسجل"
+                if qty is None
+                else f"المتاح {qty} • المطلوب {need} • " + ("يكفي" if qty >= need else "مش كفاية")
+            )
+            return a.record(msg, answer, [x], op="رصيد")
+        if (
+            len(ctx) == 1
+            and re.search(r"سعره|سعرها|تمنها|تمنه|وريني السعر", norm)
+            and not re.search("زاد|ليه|امبارح|مبارح", norm)
+        ):
+            x = s.parts[ctx[0]]
+            return a.record(
+                msg, x["name"] + " • " + s.assistant_local.money(x["price"]), [x], op="سعر مسجل"
+            )
+        if len(ctx) == 2 and "فرق" in norm and "سعر" in norm:
+            pair = [s.parts[i] for i in ctx]
+            if all(x.get("price") for x in pair):
+                return a.record(
+                    msg,
+                    "فرق السعر "
+                    + s.assistant_local.money(round(abs(pair[0]["price"] - pair[1]["price"]), 2)),
+                    pair,
+                    op="مقارنة",
+                )
+            return a.record(msg, "في سعر مش مسجل.", pair, op="مقارنة")
     if "تصنيف" in norm or "رشاشات" in norm and "فانوس" in norm:
         return a.record(
             msg,
@@ -396,7 +483,8 @@ def route(s, b: ChatRequest):
         )
         and not action_words(norm)
         and not aggregate
-        and (not ent.get("part") or "مش عايز" in norm)
+        and not ent.get("part")
+        and not ent.get("car")
     )
     if modifier:
         clean = ""
@@ -442,7 +530,7 @@ def route(s, b: ChatRequest):
     ):
         clean = norm
         social = None
-    if social and not ent:
+    if social and not ent and not action_words(norm) and not negative:
         return a.record(msg, social, op="دردشة", ids=ctx)
     if (
         re.search(r"\b(?:بقولك|استني|لحظه|ثانيه بس|انتظر|اسالك|هسالك|استنا|اتكلم معاك)\b", norm)
@@ -485,6 +573,12 @@ def route(s, b: ChatRequest):
         with s.lock:
             groups = [s.search(query, dict(origin=o), limit=5) for o in origins[:4]]
         items = [x for group in groups for x in group["items"]]
+        states[key] = dict(
+            at=now,
+            filters={k: v for k, v in filters.items() if k != "origin"},
+            ids=[x["id"] for x in items],
+            intent="مقارنة",
+        )
         return a.record(
             msg,
             " • ".join(o + " " + str(r["count"]) + " تطابق" for o, r in zip(origins, groups)),
@@ -496,7 +590,12 @@ def route(s, b: ChatRequest):
     ):
         return a.record(msg, "في أكتر من اختيار. حدد عربية واتجاه ونوع واحد لكل بحث.", op="توضيح")
     action = re.search(r"\b(بيع|بعت|نقص|خصم|زود|جرد|رجع|اشتريت|استلمت|اخصم|خد)\b", norm)
-    if action and not hypot and action[0] in ("بعت", "بيع") and re.search(r"\s+و", norm):
+    if (
+        action
+        and not hypot
+        and action[0] in ("بعت", "بيع")
+        and re.search(r"\s+و(?:\s|\d|واحد|اتنين|تلات|اربع|خمس)", norm)
+    ):
         chunks = re.split(r"\s+و\s*", msg[action.end() :].strip(" ؟?"))
         planned = []
         for chunk in chunks:
@@ -532,7 +631,7 @@ def route(s, b: ChatRequest):
             for w in msg.strip(" ؟?").split()
             if (not w.isdecimal() or len(w) >= 5)
             and recode(w) in catalog.canonical
-            and any(c.isdigit() for c in w)
+            and (any(c.isdigit() for c in w) or (w.isascii() and len(recode(w)) >= 3))
         ]
         numberWords = {
             "واحد": "1",
@@ -655,6 +754,12 @@ def route(s, b: ChatRequest):
                     (norm == normal(w) and not ent and (w.isascii() or any(c.isdigit() for c in w)))
                     or "كود" in norm.split()
                     or (
+                        w.isascii()
+                        and not w.isdecimal()
+                        and len(recode(w)) >= 3
+                        and not ent.get("part")
+                    )
+                    or (
                         not w.isdecimal()
                         and any(c.isdigit() for c in w)
                         and len(w) >= 4
@@ -679,12 +784,22 @@ def route(s, b: ChatRequest):
             and word(w) not in parts
             and w not in ent.values()
         ]
+        if (
+            prev
+            and ent.get("part")
+            and set(ent["part"].split()) < set(prev.get("part", "").split())
+            and ent.get("origin")
+            and not ent.get("car")
+        ):
+            ent.pop("part")
         follow = bool(prev and not ent.get("part") and (ent or not leftover))
         if follow:
             merged = dict(prev)
             if "car" in ent and ent["car"] != prev.get("car"):
                 for k in ("model", "year", "code", "origin", "description"):
                     merged.pop(k, None)
+            if any(k in ent and ent[k] != prev.get(k) for k in ("side", "end", "year", "model")):
+                merged.pop("origin", None)
             merged.update(ent)
             ent = merged
         if (
@@ -722,7 +837,16 @@ def route(s, b: ChatRequest):
         and (modifier or not catalog.parse(clean).get("part"))
         and ent.get("car") == prev.get("car")
     )
-    limits = constraints(norm, previous.get("limits") if keep else None)
+    if ent.get("origin") != prev.get("origin") and re.search("بكام|سعر", norm):
+        keep = False
+    limits = constraints(norm if not negative else clean, previous.get("limits") if keep else None)
+    filters = limits.as_filters()
+    if negative:
+        from dataclasses import replace
+
+        limits = replace(limits, excluded=negative)
+        if ent.get("origin") and ent["origin"] in {aliases.get(w) for w in negative.split()}:
+            ent.pop("origin", None)
     filters = limits.as_filters()
     filters["origin"] = ent.get("origin", "")
     intent = (
