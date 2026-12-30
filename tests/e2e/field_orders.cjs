@@ -42,6 +42,17 @@ const { chromium } = require("playwright-core"),
     }
     const x = await add("HEAD", "2014–2018", 140.5, "كرسي محرك " + tag),
       y = await add("TAIL", "2020–2023", 70);
+    for (const car of ["ريو", "سيراتو"]) {
+      await api("change", {
+        op: "إضافة",
+        item: {
+          name: "كوبلن خارجي كيا " + car + " 2016 " + tag,
+          code: "CV" + car + tag,
+          price: 25,
+          qty: 2,
+        },
+      });
+    }
     const find = async (part) =>
       (await api("search", { q: part.code })).items[0];
     const open = async () => {
@@ -65,6 +76,10 @@ const { chromium } = require("playwright-core"),
       assert.equal(list.length, count, JSON.stringify(list));
       if (count) assert(list[0].includes(x.code));
     }
+    await p.fill("#query", "كوبلن بره للـريو موديل ٢٠١٦ " + tag);
+    const joints = await p.locator("#list button").allTextContents();
+    assert.equal(joints.length, 1);
+    assert(joints[0].includes("ريو"));
     async function line(part, n) {
       await p.fill("#query", part.code);
       await p.locator("#list button").first().click();

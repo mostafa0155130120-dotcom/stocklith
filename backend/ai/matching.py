@@ -1,6 +1,27 @@
 """Constrain catalogue retrieval by identity and explicit filters."""
 
-from catalog_search import normal, ckey, recode, aliases, word
+from catalog_search import normal, ckey, recode, aliases, fit_keys
+
+
+def review_match(catalog, row, quality):
+    """Review missing fields without inferring compatibility from a display name."""
+    if quality == "رصيد مجهول":
+        return row["qty"] is None
+    if quality == "سعر ناقص":
+        return not row["price"]
+    if quality == "كود مكرر":
+        return len(catalog.codes.get(ckey(row["code"]), ())) > 1
+    if quality == "كود متشابه":
+        return len(catalog.canonical.get(recode(row["code"]), ())) > 1
+    if quality == "كود ناقص":
+        return not recode(row["code"])
+    if quality == "متاح بلا سعر أو كود":
+        return (row["qty"] or 0) > 0 and (not row["price"] or not recode(row["code"]))
+    if quality == "منشأ للمراجعة":
+        return catalog.origins[row["id"]] in ("متعارض", "غير محدد")
+    if quality == "توافق غير موثق":
+        return not row.get("fits") and not all(row.get(k) for k in ("vehicle", "model", "years"))
+    return True
 
 
 def search(catalog, s, q, filters, limit, offset, scope):
@@ -13,6 +34,7 @@ def search(catalog, s, q, filters, limit, offset, scope):
         and offset >= 0,
         "راجع نص البحث أو الصفحة",
     )
+    word = catalog.token
     ent = catalog.parse(q)
     code = (
         (
@@ -37,13 +59,14 @@ def search(catalog, s, q, filters, limit, offset, scope):
         ent["origin"] = filters["origin"]
     if (
         not q.strip()
+        and filters.get("mode") != "ناقص"
         and not ent
         and not any(filters.get(k) for k in ("quality", "exclude", "include", "below", "minQty"))
     ):
         return dict(s.ranked(q, filters, limit, offset, scope), suggestions=[])
     pool = scope
     if not code:
-        for key in ("car", "side", "end", "year", "model", "part"):
+        for key in (*fit_keys, "part"):
             for w in ent.get(key, "").split():
                 ids = catalog.posts.get(w, set())
                 pool = ids if pool is None else ids.intersection(pool)
@@ -68,12 +91,7 @@ def search(catalog, s, q, filters, limit, offset, scope):
             continue
         if filters.get("below") and not (x.get("price") and x["price"] < float(filters["below"])):
             continue
-        quality = filters.get("quality")
-        if quality == "رصيد مجهول" and x["qty"] != None:
-            continue
-        if quality == "سعر ناقص" and x["price"]:
-            continue
-        if quality == "كود مكرر" and len(catalog.codes.get(ckey(x["code"]), ())) < 2:
+        if filters.get("quality") and not review_match(catalog, x, filters["quality"]):
             continue
         valid.append(i)
     stripped = " ".join(word(w) for w in normal(q).split() if w not in aliases)
@@ -86,14 +104,19 @@ def search(catalog, s, q, filters, limit, offset, scope):
     near = []
     tokens = set(stripped.split())
     for x in r["items"]:
-        if code or not x["similar"] or tokens <= catalog.docs[x["id"]]:
-            direct.append(dict(x, similar=False))
+        evidence = catalog.evidence(x["id"], ent)
+        if evidence is None:
+            if len(near) < 6:
+                near.append(dict(x, similar=True, fitmentSource="بيانات ناقصة أو متعارضة"))
+        elif code or not x["similar"] or tokens <= catalog.docs[x["id"]]:
+            direct.append(dict(x, similar=False, fitmentSource=evidence))
         elif len(near) < 6:
             near.append(x)
     if code and len(direct) > 1:
         # Prefer literal identity while preserving ambiguous canonical siblings.
         direct.sort(
             key=lambda x: (
+                (x["name"] + " " + str(x.get("code") or "")).strip() != q.strip(),
                 normal(x["name"] + " " + str(x.get("code") or "")) != normal(q),
                 str(x.get("code", "")).strip().casefold() != q.strip().casefold(),
             )
@@ -101,6 +124,16 @@ def search(catalog, s, q, filters, limit, offset, scope):
     if code and len(direct) > 1:
         for x in direct:
             x["duplicateCode"] = len(catalog.canonical.get(recode(x["code"]), ())) > 1
+    if filters.get("mode") == "ناقص":
+        # Pick the best matching variant *after* origin, identity and rank, before paging.
+        # Never recommend an order from a fuzzy suggestion.
+        groups = {}
+        for row in direct:
+            need = row["need"]
+            key = row["id"] if need["specific"] else need["family"] or row["id"]
+            groups.setdefault(key, row)
+        direct = list(groups.values())
+        near = []
     if not direct and not near and query and s.semantic and not any(c.isdigit() for c in query):
         allowed = set(valid)
         for i, score in s.semantic.nearest(query, 20):

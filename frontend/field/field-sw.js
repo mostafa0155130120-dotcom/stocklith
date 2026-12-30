@@ -7,7 +7,7 @@ const files = [
     "/reader/ara.traineddata.gz",
     "/reader/eng.traineddata.gz",
   ],
-  key = "malek-field-3.4.0";
+  key = "malek-field-3.4.1";
 self.addEventListener("install", (ev) =>
   ev.waitUntil(
     caches

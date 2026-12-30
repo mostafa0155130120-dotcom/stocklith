@@ -503,6 +503,7 @@ const normalize = (x) =>
   String(x || "")
     .toLowerCase()
     .replace(/[أإآ]/g, "ا")
+    .replace(/ـ/g, "")
     .replace(/ى/g, "ي")
     .replace(/ة/g, "ه")
     .replace(/[\u064b-\u065f]/g, "")
@@ -513,6 +514,13 @@ const normalize = (x) =>
     .replace(/[٠-٩]/g, (n) => "٠١٢٣٤٥٦٧٨٩".indexOf(n))
     .replace(/(^| )(?:لل|بال)(?=[ء-ي]{3})/g, "$1")
     .replace(/(^| )ميه(?= |$)/g, "$1مياه")
+    .replace(/(^| )(?:بره|برا|خارجيه)(?= |$)/g, "$1خارجي")
+    .replace(/(^| )(?:جوه|داخليه)(?= |$)/g, "$1داخلي")
+    .replace(/(^| )مرايات(?= |$)/g, "$1مرايه")
+    .replace(
+      /(^| )ال(?=ريو |سيراتو |لوجان |شارك |بومه |افيو |كورولا |لانسر |لانوس |فيرنا |ديمكس |صني |هايلوكس |تويوتا |هوندا |نيسان )/g,
+      "$1",
+    )
     .replace(/طلمبه/g, "طرمبه")
     .replace(/كلاتش/g, "دبرياج")
     .replace(/ديسك/g, "دسك")
@@ -562,7 +570,7 @@ function closeWord(a, b) {
 }
 function search() {
   const q = normalize($("query").value),
-    tokens = q.split(" ").filter(Boolean);
+    tokens = q.split(" ").filter((w) => w && !["موديل", "سنه"].includes(w));
   if (idx.source !== book.items) {
     idx = Object.values(book.items)
       .filter((x) => !x.archived)
@@ -617,7 +625,7 @@ function search() {
         (w) =>
           words.includes(w) ||
           (!/\d/.test(w) &&
-            !/^يمين|شمال|خلفي|امامي$/.test(w) &&
+            !/^(يمين|شمال|خلفي|امامي|خارجي|داخلي)$/.test(w) &&
             words.some((v) => closeWord(w, v))),
       )
     )
