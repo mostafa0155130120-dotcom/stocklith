@@ -1,3 +1,21 @@
+# 3.1 customer maintenance
+
+The standalone setup targets an empty customer directory. Verify its separate SHA-256 against a trusted copy. Authenticode is still outstanding. The installer is distinct from the small Ed25519-signed code archive.
+
+Use a trusted copy of update31.py from this revision, outside the installation. Verify that file independently before running it. From the existing licensed V3 directory run the following in PowerShell with the release files in the parent folder.
+
+```powershell
+.\runtime\python\python.exe -X utf8 ..\update31.py verify ..\Malek31.zip
+```
+
+Before applying, reconcile pending journals, export and test a backup, close the app, stop its PostgreSQL cleanly, protect the recovery directory and check free space for a complete cold copy. Run the same command with apply instead of verify. Reopen and compare records. For a code rollback close again and run the updater with rollback and no archive. Recovery keeps the live data intact. Interrupted installs require rerunning the tool before opening the app. No SQL migration is needed for this revision. Existing rows keep their original fields. No invented historical timestamps.
+
+This patch expects the installed customer issuer.pub. Do not apply it to the developer installation. Do not distribute signing material, QA folders, developer app, recovery directories or customer records. The cold backup includes credentials. Portable exports contain account/device metadata, not transferable trust or passwords.
+
+Pending release gates include trusted bootstrap distribution, code signing, unattended lifecycle handling, power-loss recovery, full dependency and weight redistribution review, physical handset and clean offline Windows trials.
+
+---
+
 # دليل الناشر · V3
 
 ## تجهيز وتسليم

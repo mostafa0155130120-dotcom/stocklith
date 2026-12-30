@@ -1,3 +1,31 @@
+# 3.1 evidence • Windows developer host
+
+All stock writes used isolated QA or memory. The catalogue clone had 11,811 parts before synthetic additions. PostgreSQL QA ran on 28663 with API 18643. Scripts that call this port write test records. Verify the isolated configuration before running them. Do not run fixed-ID V3 fixtures on a catalogue clone.
+
+| Verified at the specified layer | Result |
+|---|---|
+| qa31.py, real API and isolated PostgreSQL | 320/320 generated slot checks across 80 four-turn sequences after fixing conjunctions. Earlier 260/320. Last median 6.5 ms, p95 27.7 ms. Tests part/car/side only. Also tested invalid writes, stale replay, sales and returns. |
+| regression31.py | Origin follow-up and reset, ambiguity, year versus quantity, cheapest available, hypothetical calculation, invoice reference variants and manual total, invalid batch preflight, two events on one item replayed twice, actual XLSX values. |
+| checks31.py | Simulated Cairo 23:58 on 30 December to 00:05 on 31 December with in-memory storage, real sync handler and Excel writer. One deduction. Missing log reference rejected, custom code zero padding, formula rejection, mocked OCR for Arabic separators, invalid date and 57-013. |
+| accounts31.py | ASGI with mocked persistence tested viewer denial, revocation, login throttling, logout. |
+| Chrome | qa31.cjs measured 8/16/2 visible cards at 1366/1920/390 with no body overflow. Local pairing harness passed QR decode, matching code approval, refresh, revocation and manual reconnect. Simulated browser trusted the test certificate. |
+| phone31.cjs | Browser network disabled after caching. Synthetic English image read locally in 1.305 s, including invoice 13579, quantity 2, unit 625.25 and 1250.50 total. Text survived reopening. Earlier language order misread reference. No phone hardware tested. |
+| Desktop OCR | Earlier isolated fast API run with five synthetic six-line invoices measured 1.49–2.45 s. All 30 quantity and unit pairs matched. No inference about field accuracy. |
+| Packaging | Installer extracted on build PC, empty catalogue and inactive entitlement. Signed code archive matched extracted modules. Tampered payload rejected. Applied and rolled back in isolated customer copy with sentinel data. |
+| Build | esbuild, Python compileall and JS syntax checks passed. No standalone typecheck or lint script configured. |
+
+### Model evidence
+
+Qwen 3.5 4B local Ollama in earlier constrained routing trial scored 3/6 in each configuration. CPU, partial and full offload medians were 1.135, 0.925 and 0.335 s respectively. These are small classification probes. The catalogue path bypasses that model for recognized lookups.
+
+facts31.py passed 32/32 synthetic price and quantity pairs with oracle facts provided directly to Qwen 3.5 4B. First response 12.94 s, warm median 2.376 s, warm p95 2.692 s, observed model VRAM 1.92 GB. Four rows and a small set of templates. This does not validate routing or retrieval. No independent human holdout yet. Nile and Qwen 9B downloads incomplete, Jais access unavailable, no scores or model selection claim.
+
+### Still open
+
+See HANDOFF.md for remaining gates. Previous V3 results below are historical.
+
+---
+
 # V3 acceptance record
 
 The Windows developer machine hosted a separate PostgreSQL QA database and test API on 18643. Real shop data was excluded from the test fixture. The installer was extracted into a separate fresh folder on that machine. Testing that folder does not qualify as a clean machine test.

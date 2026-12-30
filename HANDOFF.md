@@ -1,3 +1,21 @@
+# V3.1 acceptance checkpoint
+
+Start at e5ffdbb plus documentation. The application changes are 2d39aa4 and ecdcdd9 after 278b60f and c5f0a45. See TESTS.md for exact test scope. No production cutover. Keep V3 and V2 separate. Preserve the existing current-user encrypted snapshot and original code. An earlier isolated restoration compared 11,859 rows before QA cleanup. Take a fresh verified snapshot before any future deployment.
+
+## Verified in isolation
+
+Local build, guarded writes, routing checks, offline OCR draft persistence, timestamps, UI sizes, pairing simulation, update integrity and rollback. See DISTRIBUTION.md for the separate customer patch. The setup SHA-256 is DD3E3B0279872A37ADCEDE6D8A45E4249F3A5BF68BA3EF3ABEF2EF6AD9560E77.
+
+## Still incomplete
+
+- Model comparison and real holdout, composite requests and exhaustive code/price ambiguity. Reload restores same-tab messages within current session window. No durable multi-conversation browser.
+- Human confirmation of family groups and structured fitment. No guessed mass edits. Unknown origins and duplicate codes remain for review. Separator collisions are blocked pending manual resolution.
+- Phone OCR produces editable text. No reliable structured offline parsing or verified HEIC across devices. Physical Android/iOS, trusted certificates, hotspot and address changes, recovery from interrupted multi-page review and actual supplier invoices remain field tests. Split the planned corpus by supplier and layout. Compare identical image bytes on desktop and phone.
+- Historical offline operation times remain unknown. Device clocks need validation. Imports reject formula cells rather than evaluating them. Test messy sheets, recovery, isolation across customer installations and full cold restore under power loss.
+- Check machine lifecycle, clean offline Windows, low memory, package notices and redistribution rights, installer signing and trusted updater delivery before sale. No separate type checker or linter run. Do not treat historical V3 results below as new passes.
+
+---
+
 # V3 checkpoint
 
 Base main b08a1f533d13ddd1b5dbfa389e47b2e7d879bfb0. Implementation commit 991c689e18107dad4e3cb65471aa4405f6e90101. This checkpoint is a documentation follow-up. Use git log -1 for its own hash.
