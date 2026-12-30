@@ -88,7 +88,7 @@
     </section>
     <section>
       <input type="search" id="query" placeholder="اسم القطعة أو الكود" />
-      <div id="list"></div>
+      <small>الرصيد المتوقع شامل الطلبات المعلقة، ممكن يتغير عند المزامنة</small><select id="country"></select><div id="list"></div><button id="more" hidden>عرض المزيد</button>
       <form hidden id="form">
         <strong id="title"></strong
         ><select id="op"></select
@@ -111,11 +111,11 @@
     </section>
     <section id="queue"></section>
     <section id="photos">
-      <b>صورة فاتورة للمراجعة على الكمبيوتر</b
+      <textarea id="notes" style="width:95%;padding:8px" placeholder="مسودة المورد والرقم والبنود والكميات والأسعار قبل التصوير"></textarea><b>صورة فاتورة للمراجعة على الكمبيوتر</b
       ><input
         type="file"
         id="file"
-        accept="image/jpeg,image/png"
+        accept="image/*"
         capture="environment"
       />
       <div id="pics"></div>
@@ -130,5 +130,5 @@
       ><input type="file" id="load" accept=".malek" />
     </details>
   </main>
-  <script src="/field.js"></script>
+  <script src="/reader/tesseract.min.js"></script><script src="/field.js"></script>
 </html>

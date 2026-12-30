@@ -1,4 +1,5 @@
 import { Order } from "./Order";
+import {dateLabel,Admin31,Alternatives} from "./Tools31";
 import { Importer, Health, Audit, ChatCards } from "./Panels";
 import { Receipt, ShoppingCart, SunMoon, Type } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
@@ -108,7 +109,7 @@ function photo(file, cb) {
 }
 function App() {
   const [welcome, welcomeSet] = useState(!localStorage.malekIntro3);
-  const [order, O] = useState({ kind: "توريد", rows: [] }),
+  const [order, O] = useState({ kind: "بيع", rows: [] }),
     [related, Y] = useState([]),
     [table, tableMode] = useState(false);
   const [entitlement, license] = useState(null),
@@ -267,8 +268,9 @@ function App() {
       document.documentElement.style.setProperty("--shop", i.shop.color);
       K(false);
       if (first) {
-        M(i.chats);
-        context.current = i.chats.at(-1)?.ids || [];
+        const saved=i.chats.filter(x=>x.thread===topic.current)
+        M(saved);
+        context.current = saved.at(-1)?.ids || [];
       }
     } catch (e) {
       if (mobile) pairProblem(e.message);
@@ -378,6 +380,8 @@ function App() {
     if (e && confirm("ترجع حركة " + e.op + " على " + name(e.after) + "؟"))
       save(e.after, "تراجع", { event: e.id });
   }
+const topic=useRef(sessionStorage.getItem('malekTopic')||crypto.randomUUID?.()||String(Math.random()));
+sessionStorage.setItem('malekTopic',topic.current);
   async function ask(text) {
     if (lockSend.current) return;
     if (busy || !text.trim()) return;
@@ -388,12 +392,13 @@ function App() {
     try {
       const m = await api("chat", {
         text,
+thread:topic.current,continue:true,
         context: context.current,
         token: approval.current,
       });
       approval.current = m.token || null;
       if (m.changed) await refresh();
-      if (m.batch) quick("أوامر", m.batch);
+if(m.batch)quick(m.kind||"أوامر",m.batch);
 
       context.current = m.ids;
       M((prev) => [...prev.slice(0, -1), m]);
@@ -490,6 +495,7 @@ function App() {
     <form onSubmit={login} className="panel stack">
       <Lock />
       <h2>ملك الياباني</h2>
+{locked&&<input name="user" placeholder="اسم الموظف • سيبه فاضي للمدير"/>}
       <input
         name="password"
         type="password"
@@ -1007,10 +1013,7 @@ function App() {
         </div>
         <nav>
           {tabs.map((t, i) => {
-            if (
-              mobile &&
-              (i === 5 || (info.role !== "manager" && ![0, 1, 3].includes(i)))
-            )
+if((mobile&&i===5)||(info.role!=="manager"&&![0,1,3,...(info.role==="seller"?[6]:[])].includes(i)))
               return null;
             const Icon = icons[i];
             return (
@@ -1092,14 +1095,16 @@ function App() {
             />
           </label>
         )}
-        {tab === 3 && !mobile && (
+{tab===3&&!mobile&&info.role==="manager"&&(
           <div className="heading">
             <h2>طلبية المورد</h2>
+
             <a href="/api/needs" download="needs.xlsx">
               تنزيل النواقص Excel
             </a>
           </div>
         )}
+{tab===3&&!mobile&&info.role==="manager"&&<Alternatives api={api} refresh={refresh}/>}
         {tab === 6 && (
           <Order
             api={api}
@@ -1246,7 +1251,7 @@ function App() {
                 {select("cat", "كل الأقسام", info.cat)}
                 {select("sub", "القسم الفرعي", info.subs[filters.cat] || [])}
                 {select("origin", "المنشأ", info.origin)}
-                {select("brand", "الماركة", info.brand)}
+{select("quality","جودة البيانات",["رصيد مجهول","سعر ناقص","كود مكرر"])}
                 {select("vehicle", "العربية", info.vehicle)}
                 {select("mode", "كل الحالات", [
                   "متاح",
@@ -1267,7 +1272,7 @@ function App() {
                 <button onClick={() => tableMode(!table)}>
                   {table ? "شبكة" : "جدول"}
                 </button>
-                {!mobile && (
+                {!mobile && info.role==='manager' && (
                   <a
                     href={
                       "/api/report?inventory=1&" + new URLSearchParams(filters)
@@ -1307,6 +1312,7 @@ function App() {
                 : results.items.map(card)}
               {!results.items.length && <p>مفيش قطع مطابقة</p>}
             </div>
+{!!results.suggestions?.length&&<details className="panel"><summary>اقتراحات قريبة للمراجعة • خارج عدد التطابقات</summary><div className="products cards3">{results.suggestions.map(card)}</div></details>}
             {tab === 0 && recent.length > 0 && (
               <div className="flex wrap">
                 <Clock />
@@ -1350,6 +1356,8 @@ function App() {
               <button
                 onClick={() => {
                   M([]);
+topic.current=crypto.randomUUID?.()||String(Math.random());
+sessionStorage.setItem('malekTopic',topic.current);
                   context.current = [];
                   approval.current = null;
                 }}
@@ -1395,6 +1403,7 @@ function App() {
                         </div>
                       )}
                       <ChatCards items={m.items} choose={(x) => choose(x, m)} />
+{!!m.suggestions?.length&&<details><summary>أسماء قريبة غير مؤكدة</summary><ChatCards items={m.suggestions} choose={open}/></details>}
                     </div>
                   )}
                 </div>
@@ -1439,7 +1448,7 @@ function App() {
         )}
         {tab === 4 && (
           <div className="panel stack">
-            <Audit rows={info.history}>
+<Audit api={api} rows={info.history}>
               {(e) => (
                 <div className="flex event" key={e.id}>
                   <div>
@@ -1447,7 +1456,7 @@ function App() {
                       {e.device} {e.kind} {e.invoice} {e.op} · {name(e.after)}
                     </b>
                     <small>
-                      {e.time} · الرصيد {e.before?.qty ?? "؟"} ←{" "}
+                      #{e.id} · {dateLabel(e.occurredAt || (e.uuid ? null : e.time))} {e.uuid&&" • ترحيل "+dateLabel(e.syncedAt||e.time)} {e.documentDate&&" • مستند "+dateLabel(e.documentDate)} · الرصيد {e.before?.qty ?? "؟"} ←{" "}
                       {e.after.qty ?? "؟"} · {money(e.before?.price)} ←{" "}
                       {money(e.after.price)}
                     </small>
@@ -1463,7 +1472,7 @@ function App() {
         )}
         {tab === 5 && (
           <div className="stack">
-            <Health api={api} />
+<Admin31 api={api} go={go} order={o=>{O(o);go(6)}}/><Health api={api}/>
             <div className="panel stack">
               <h2>ربط الموبايل</h2>
               {status?.requested && (

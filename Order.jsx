@@ -1,3 +1,4 @@
+import {draftDB,dateLabel} from './Tools31'
 import React, { useState, useEffect } from "react";
 
 import {
@@ -9,12 +10,12 @@ import {
   ShoppingCart,
 } from "lucide-react";
 const money = (n) =>
-  Number(n || 0).toLocaleString("en-US", { maximumFractionDigits: 2 }) + " ج";
+  n==null||n===""?"غير مسجل":Number(n).toLocaleString("en-US", { maximumFractionDigits: 2 }) + " ج";
 const label = (x) =>
   [x.name, x.brand, x.code, "#" + x.id].filter(Boolean).join(" · ");
-const empty = () => ({ qty: 1, name: "", cost: "", choices: [] });
+const empty = () => ({ qty: "", name: "", cost: "", choices: [] });
 
-function Line({ r, pos, set, remove, kind, api }) {
+function Line({r,pos,set,remove,kind,api,origin}){
   const [q, Q] = useState("");
   const [matches, M] = useState([]);
   const invoice = kind === "توريد";
@@ -22,17 +23,16 @@ function Line({ r, pos, set, remove, kind, api }) {
     let active = true;
     const t = setTimeout(async () => {
       if (q.trim()) {
-        const v = await api("search", { q, limit: 8 });
-        if (active) M(v.items);
+const v=await api("search",{q,limit:8,origin});if(active)M(v.items.concat((v.suggestions||[]).slice(0,3)))
       }
     }, 240);
     return () => {
       active = false;
       clearTimeout(t);
     };
-  }, [q]);
+},[q,origin]);
   const x = r.item;
-  const options = q ? matches : r.choices || [];
+const options=q?matches:(r.choices||[]).filter(x=>!origin||!x.country||x.country===origin)
   const op =
     kind === "بيع"
       ? "خصم"
@@ -96,6 +96,7 @@ function Line({ r, pos, set, remove, kind, api }) {
                 }
               >
                 {label(a)} • رصيد {a.qty ?? "؟"} • {money(a.price)}{" "}
+{a.codeConflict&&" • الكود مختلف "}
                 {a.remembered
                   ? " • اخترته قبل كده لنفس المورد"
                   : a.similar
@@ -145,7 +146,7 @@ function Line({ r, pos, set, remove, kind, api }) {
       <div className="flex wrap">
         {op !== "سعر" && (
           <label>
-            {op === "جرد" ? "الرصيد الفعلي" : "الكمية • " + op}
+{op==="جرد"?"الفعلي • الفرق "+(x?.qty==null?"؟":Number(r.qty)-x.qty):"الكمية • "+op}
             <input
               type="number"
               value={r.qty}
@@ -221,26 +222,40 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
     [progress, setProgress] = useState(""),
     [zoom, Z] = useState(false);
   const invoice = kind === "توريد";
-  useEffect(() => {
-    const key = "draft3:" + info.shop.name;
-    if (rows.length) {
-      try {
-        localStorage.setItem(key, JSON.stringify({ kind, rows, head }));
-      } catch {
-        E("المساحة مش كفاية لحفظ المسودة");
-      }
-    }
-  }, [rows, kind, head]);
-  useEffect(() => {
-    const key = "draft3:" + info.shop.name;
-    const d = localStorage.getItem(key);
-    if (d && !rows.length && confirm("تكمل المسودة المحفوظة؟")) {
-      const v = JSON.parse(d);
-      K(v.kind);
-      R(v.rows);
-      H(v.head);
-    }
-  }, []);
+const [phoneNote,note]=useState("");const [origin,setOrigin]=useState(""),[failed,setFailed]=useState([])
+const control=React.useRef(null),dk='transaction31:'+info.shop.name+':'+(info.user||'manager')
+useEffect(()=>{if(rows.length||pages.length)draftDB(dk,{kind,rows,head,pages,failed}).catch(()=>E("مساحة المسودة مش كفاية"))},[rows,kind,head,pages,failed])
+useEffect(()=>{
+let active=true
+;(async()=>{
+ const v=await draftDB(dk)
+ if(!active)return
+ if(initial.received){const draft=await api("draft/"+initial.received);note(draft.notes);const f=await fetch('/api/received/'+initial.received);if(!f.ok)throw Error('الصورة مش متاحة');const blob=await f.blob();read([new File([blob],'supplier.jpg',{type:'image/jpeg'})]);return}
+ if(v&&!rows.length&&confirm('تكمل مسودة '+v.kind+' المحفوظة؟')){K(v.kind);R(v.rows);H(v.head);setPages(v.pages);P(v.pages[0]||'');setFailed(v.failed||[])}
+})().catch(e=>E(e.message));return()=>{active=false;control.current?.abort()}
+},[])
+async function analyze(images,indices,deep=false,fresh=false){
+ const next=fresh?[]:rows.filter(x=>!indices.includes(x.page)),problems=[],meta=fresh?{}:{...head},bad=[]
+ control.current=new AbortController()
+ for(const i of indices){
+  if(control.current.signal.aborted){bad.push(i);continue}
+  setProgress('صفحة '+(i+1)+' من '+images.length+' • '+(deep?'مراجعة الرؤية':'قراءة الأعمدة والمطابقة'))
+  try{
+    const res=await fetch('/api/invoice',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({photo:images[i],deep}),signal:control.current.signal})
+    const d=await res.json()
+    if(!res.ok)throw Error(d.detail)
+    if(d.duplicate)meta.duplicate=true
+    if(d.number&&meta.number&&d.number!==meta.number)problems.push('رقم الفاتورة مختلف بين الصفحات')
+    for(const k of ['number','date','discount','supplier','tax','total'])if(d[k])meta[k]=d[k]
+    problems.push(...(d.issues||[]))
+    if(!d.lines.length){bad.push(i);continue}
+    for(const row of d.lines)next.push({...row,page:i})
+    R([...next]);H({...meta})
+  }catch(err){bad.push(i);problems.push('صفحة '+(i+1)+' • '+(err.name==='AbortError'?'وقفت القراءة':err.message))}
+ }
+ setFailed(bad);E(problems.join(' • '));setProgress('')
+}
+
   const [findBill, find] = useState(""),
     [delta, deltaSet] = useState(0);
   const [percent, percentSet] = useState(0);
@@ -266,7 +281,7 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
     return () => window.removeEventListener("keydown", add);
   }, [preview, busy, archive]);
   function reset(k) {
-    localStorage.removeItem("draft3:" + info.shop.name);
+draftDB(dk,null);setFailed([]);
     K(k);
     R([]);
     P("");
@@ -299,44 +314,22 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
     if (!chosen.length || (rows.length && !confirm("استبدال المسودة الحالية؟")))
       return;
     run(async () => {
-      reset("توريد");
-      const photos = [];
-      for (const file of chosen) {
-        const response = await fetch("/api/pages", {
-          method: "POST",
-          body: file,
-        });
-        const rendered = await response.json();
-        if (!response.ok) throw Error(rendered.detail);
-        photos.push(...rendered);
+      const photos=[]
+      for(let file of chosen){
+        setProgress('بجهز الصورة '+(photos.length+1))
+        if(!file.name.toLowerCase().endsWith('.pdf')&&(file.size>3500000||/hei[cf]/i.test(file.type+file.name))){
+          try{const img=await createImageBitmap(file),ratio=Math.min(1,2450/Math.max(img.width,img.height)),c=document.createElement('canvas');c.width=img.width*ratio;c.height=img.height*ratio;c.getContext('2d').drawImage(img,0,0,c.width,c.height);img.close();file=await new Promise(ok=>c.toBlob(ok,'image/jpeg',.94))}catch{}
+        }
+        const response=await fetch('/api/pages',{method:'POST',body:file})
+        const rendered=await response.json();if(!response.ok)throw Error(rendered.detail)
+        photos.push(...rendered)
+        if(photos.length>12)throw Error('الحد ١٢ صفحة')
+        setPages([...photos]);P(photos[0]);setFailed(photos.map((_,i)=>i))
       }
-      if (photos.length > 12) throw Error("الحد ١٢ صفحة");
-      setPages(photos);
-      P(photos[0]);
-      const lines = [],
-        problems = [],
-        meta = {};
-      for (let i = 0; i < photos.length; i++) {
-        setProgress("براجع صفحة " + (i + 1) + " من " + photos.length);
-        const d = await api("invoice", { photo: photos[i] });
-        if (d.duplicate) meta.duplicate = true;
-        if (meta.number && d.number && meta.number !== d.number)
-          problems.push("راجع رقم الفاتورة، فيه اختلاف بين الصفحات");
-        meta.number ||= d.number;
-        meta.date ||= d.date;
-        meta.discount ||= d.discount;
-        meta.supplier ||= d.supplier;
-        meta.total = d.total || meta.total;
-        problems.push(...(d.issues || []));
-        for (const row of d.lines) lines.push({ ...row, page: i });
-      }
-      if (meta.duplicate) problems.push("فيه صفحة اتسجلت قبل كده");
-      if (!lines.length) problems.push("مفيش سطور مقروءة. أضف البنود يدوي.");
-      H(meta);
-      R(lines);
-      E(problems.join(" • "));
-      setProgress("");
-    });
+      if(!photos.length)return
+      R([]);H({})
+      await analyze(photos,photos.map((_,i)=>i),false,true);});
+
   }
   function prepare() {
     run(async () => {
@@ -354,6 +347,7 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
         await api("prepare", {
           kind,
           lines,
+sale:head.sale,reason:head.reason,tax:head.tax,
           supplier: head.supplier,
           number: head.number,
           date: head.date,
@@ -368,7 +362,13 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
   }
   function commit() {
     run(async () => {
-      const result = await api("commit", { ticket: preview.ticket });
+      const payload={ticket:preview.ticket}
+      let result
+      try {result=await api("commit",payload)}
+      catch(err){
+        result=await api("receipt",payload)
+        if(!result.count)throw err
+      }
       reset(kind);
       await refresh();
       notify("اتسجلت العملية • " + result.count + " بند");
@@ -376,17 +376,8 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
   }
   return (
     <div className="stack">
-      {invoice && (
-        <div className="steps">
-          <b className={!pages.length && !rows.length ? "now" : ""}>١ تصوير</b>
-          <b className={rows.length && !preview ? "now" : ""}>
-            ٢ مراجعة {rows.filter((r) => r.reviewed).length} / {rows.length}
-          </b>
-          <b className={preview ? "now" : ""}>٣ تأكيد</b>
-        </div>
-      )}
-      <div className="flex wrap">
-        {["توريد", "بيع", "مرتجع", "جرد", "أسعار"].map((k) => (
+<div className="switch31"><select aria-label="فلتر بلد المنشأ" value={origin} onChange={e=>setOrigin(e.target.value)}><option value="">كل المناشئ</option>{info.origin.map(x=><option key={x}>{x}</option>)}</select>
+{(info.role==="seller"?["بيع"]:["توريد","بيع","مرتجع","جرد","أسعار"]).map((k)=>(
           <button
             key={k}
             disabled={busy}
@@ -422,7 +413,7 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
             .map((a) => (
               <details key={a.id}>
                 <summary>
-                  {a.supplier} • {a.number} • {a.time} •{" "}
+{a.supplier} • {a.number} • {dateLabel(a.time)} •{" "}
                   {money(a.declared || a.total)} {a.reversed ? "· ملغاة" : ""}
                 </summary>
                 {a.lines.map((l) => (
@@ -509,7 +500,7 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
               ["supplier", "المورد"],
               ["number", "رقم الفاتورة"],
               ["date", "تاريخ المورد"],
-              ["discount", "الخصم للمراجعة فقط"],
+["discount","الخصم للمراجعة"],["tax","الضريبة للمراجعة"],
               ["total", "الإجمالي بالصورة"],
               ["adjustment", "ضريبة أو خصم بالسالب"],
             ].map(([k, t]) => (
@@ -527,11 +518,13 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
       )}
       {busy && (
         <b>
-          {progress} جاري التنفيذ… قراءة الصورة ومراجعة الأعمدة ممكن تاخد كام
-          دقيقة.
+{progress||'جاري التنفيذ'} {control.current&&<button onClick={()=>control.current.abort()}>إيقاف القراءة</button>}
         </b>
       )}
-      {error && <p className="warn">{error}</p>}
+{kind==='مرتجع'&&<div className="panel flex wrap"><input type="number" placeholder="رقم حركة البيع من السجل" value={head.sale||''} onChange={e=>H({...head,sale:e.target.value})}/><input placeholder="أو سبب استثنائي واضح" value={head.reason||''} onChange={e=>H({...head,reason:e.target.value})}/></div>}
+{invoice&&!preview&&<div className="flex wrap"><b>{rows.length?'تمت مراجعة '+rows.filter(x=>x.reviewed).length+' من '+rows.length+' • المتبقي '+rows.filter(x=>!x.reviewed).length:'صوّر الفاتورة أو ضيف البنود يدوي'}</b>{failed.length>0&&<button disabled={busy} onClick={()=>run(()=>analyze(pages,failed))}>إعادة الصفحات المتوقفة ({failed.length})</button>}{pages.length>0&&<button disabled={busy} onClick={()=>confirm('استبدال قراءة الصفحة الحالية بمراجعة أبطأ؟')&&run(()=>analyze(pages,[pages.indexOf(photo)],true))}>مراجعة الصفحة بالرؤية</button>}</div>}
+      {invoice&&phoneNote&&<p style={{whiteSpace:"pre-wrap"}}>مسودة الموبايل • {phoneNote}</p>}
+{error && <p className="warn">{error}</p>}
       <div className={photo ? "review" : "stack"}>
         {photo && (
           <div className="sheet">
@@ -659,6 +652,7 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
               )}
               {rows.map((r, i) => (
                 <Line
+origin={origin}
                   key={i + "-" + rows.length}
                   pos={i}
                   r={r}
@@ -666,7 +660,7 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
                   api={api}
                   remove={() => {
                     if (rows.length === 1)
-                      localStorage.removeItem("draft3:" + info.shop.name);
+draftDB(dk,null);
                     R(rows.filter((_, j) => i !== j));
                   }}
                   set={(patch) => {

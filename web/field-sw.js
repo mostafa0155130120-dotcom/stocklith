@@ -1,5 +1,5 @@
-const files = ["/field.html", "/field.js"],
-  key = "malek-field-3.0";
+const files = ["/field.html", "/field.js","/reader/tesseract.min.js","/reader/worker.min.js","/reader/core.js","/reader/ara.traineddata.gz","/reader/eng.traineddata.gz"],
+  key = "malek-field-3.1.3";
 self.addEventListener("install", (ev) =>
   ev.waitUntil(
     caches

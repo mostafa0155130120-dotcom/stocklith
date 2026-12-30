@@ -31,11 +31,11 @@ const sw =
         .then(() => navigator.serviceWorker.ready)
         .catch(() => null)
     : Promise.resolve(null);
-function local(value) {
+function local(value,slot="v3"){
   return new Promise((ok, no) => {
     let tx = db.transaction("safe", value ? "readwrite" : "readonly"),
       store = tx.objectStore("safe"),
-      req = value ? store.put(value, "v3") : store.get("v3");
+req=value?store.put(value,slot):store.get(slot);
     tx.oncomplete = () => ok(req.result);
     tx.onabort = () => no(Error("التخزين فشل، راجع المساحة"));
   });
@@ -82,7 +82,9 @@ async function read(file) {
   }
 }
 async function commit(data) {
-  await local(await pack(data));
+if(data.items===book.items && data.photos===book.photos && book.stamp){
+ await local(await pack({stamp:book.stamp,events:data.events}),"pending")
+}else {data.stamp=crypto.randomUUID();await local(await pack(data))}
   book = data;
   render();
 }
@@ -135,6 +137,31 @@ function render() {
     a.download = p.uuid + ".jpg";
     a.textContent = "حفظ صورة " + (i + 1) + " • ";
     $("pics").append(a);
+    const draft=document.createElement("textarea")
+    draft.style.cssText="width:95%;min-height:110px"
+    draft.placeholder="مسودة الفاتورة • راجع الأرقام قبل الاعتماد"
+    draft.value=p.draft||""
+    $("pics").append(draft)
+    button("pics","اقرأ على الجهاز",()=>run(async()=>{
+      notice("بقرأ من الجهاز • الصورة محفوظة")
+      const worker=await Tesseract.createWorker(["eng","ara"],1,{
+        workerPath:location.origin+"/reader/worker.min.js",workerBlobURL:false,
+        corePath:location.origin+"/reader/core.js",langPath:location.origin+"/reader",
+        cacheMethod:"none",logger:m=>{if(m.status==="recognizing text")notice("قراءة "+Math.round(m.progress*100)+"٪")}
+      })
+      try{
+        await worker.setParameters({tessedit_pageseg_mode:"6"})
+        const {data}=await worker.recognize(p.data)
+        if(!data.text.trim())throw Error("الصورة محفوظة. راجع الإضاءة أو اكتب البنود")
+        const value=(draft.value+"\n"+data.text).trim().slice(0,3000)
+        await commit({...book,photos:book.photos.map(x=>x.uuid===p.uuid?{...x,draft:value,sent:false}:x)})
+        notice("مسودة فقط • راجع العدد وسعر الوحدة والإجمالي")
+      }finally{await worker.terminate()}
+    }))
+    button("pics","حفظ تعديل المسودة",()=>run(async()=>{
+      await commit({...book,photos:book.photos.map(x=>x.uuid===p.uuid?{...x,draft:draft.value.slice(0,3000),sent:false}:x)})
+      notice("اتحفظت المسودة")
+    }))
     button("pics", "إزالة بعد المراجعة", () =>
       run(async () => {
         if (confirm("اتأكدت إنك حفظت الفاتورة؟"))
@@ -148,22 +175,47 @@ function render() {
   $("form").hidden = true;
   search();
 }
-function search() {
-  let q = $("query").value.toLowerCase().trim();
-  $("list").replaceChildren();
-  for (let x of Object.values(book.items)
-    .filter(
-      (x) =>
-        !x.archived &&
-        [x.code, x.name, x.brand, x.vehicle, x.origin]
-          .join(" ")
-          .toLowerCase()
-          .includes(q),
-    )
-    .slice(0, 8)) {
+let cap=12,idx=[],origins=[]
+const normalize=x=>String(x||"").toLowerCase().replace(/[أإآ]/g,"ا").replace(/ى/g,"ي").replace(/ة/g,"ه").replace(/[\u064b-\u065f]/g,"").replace(/تيوتا|تويتا/g,"تويوتا").replace(/طلمبه/g,"طرمبه").replace(/كلاتش/g,"دبرياج").replace(/ديسك/g,"دسك").replace(/[^a-z0-9ء-ي]+/g," ").trim()
+function expected(item){
+ let x={...item}
+ for(let e of book.events.filter(e=>e.id===x.id)){
+   if(e.error||e.rev!==x.rev){x.blocked=true;break}
+   if(e.op==="سعر")x.price=e.price
+   else if(e.op==="جرد")x.qty=e.n
+   else x.qty=x.qty==null?null:x.qty+(e.op==="زيادة"?e.n:-e.n)
+   x.rev++
+ }
+ return x
+}
+function closeWord(a,b){if(a.length<5||Math.abs(a.length-b.length)>1||/\d/.test(a))return false;let i=0,j=0,d=0;while(i<a.length&&j<b.length){if(a[i]===b[j]){i++;j++}else{d++;if(a.length>=b.length)i++;if(a.length<=b.length)j++;if(d>1)return false}}return d+a.length-i+b.length-j<=1}
+function search(){
+ const q=normalize($("query").value),tokens=q.split(" ").filter(Boolean)
+ if(idx.source!==book.items){
+   idx=Object.values(book.items).filter(x=>!x.archived).map(x=>({x,text:normalize([x.name,x.code,x.vehicle,x.brand,x.origin,x.country,x.model,x.years,x.alias].join(" "))}))
+   idx.source=book.items
+   const saved=$("country").value
+   origins=[...new Set(idx.map(r=>r.x.country).filter(Boolean))].sort()
+   $("country").replaceChildren(new Option("كل المناشئ",""),...origins.map(x=>new Option(x,x)))
+   $("country").value=origins.includes(saved)?saved:""
+ }
+ const selectedOrigin=$("country").value
+ const found=[]
+ for(const {x,text} of idx){
+   if(selectedOrigin&&x.country!==selectedOrigin)continue
+   const exact=tokens.every(w=>text.includes(w))
+   if(!exact&&!tokens.every(w=>text.includes(w)||text.split(" ").some(v=>closeWord(w,v))))continue
+   found.push({x,rank:q&&normalize(x.code)===q?0:exact?1:2})
+ }
+ found.sort((a,b)=>a.rank-b.rank)
+ $("list").replaceChildren();$("more").hidden=found.length<=cap
+ $("more").textContent="عرض المزيد • "+found.length
+ for(const result of found.slice(0,cap)){
+ const x=expected(result.x)
     button(
       "list",
       [
+result.rank===2?"اسم قريب •":"",
         x.name,
         x.code,
         x.brand,
@@ -195,19 +247,20 @@ $("op").onchange = () => {
   $("num").value = "";
   $("num").step = $("op").value === "سعر" ? ".01" : "1";
 };
-$("query").oninput = search;
+$("query").oninput=$("country").onchange=()=>{cap=12;search()}
+$("more").onclick=()=>{cap+=20;search()}
+
 $("form").onsubmit = (e) => {
   e.preventDefault();
   run(async () => {
     const op = $("op").value,
       v = +$("num").value,
       x = selected;
-    if (book.events.some((e) => e.id === x.id))
-      throw Error("في حركة معلقة لنفس القطعة. راجعها الأول.");
+if(x.blocked||expected(book.items[x.id]).rev!==x.rev)throw Error('راجع تعارض القطعة أو اختارها من جديد')
     if ((op !== "جرد" && !v) || (op === "خصم" && (x.qty == null || x.qty < v)))
       throw Error("راجع القيمة والرصيد");
     const row = {
-      uuid: crypto.randomUUID(),
+      uuid: crypto.randomUUID(), occurredAt:new Date().toISOString(),
       op,
       id: x.id,
       rev: x.rev,
@@ -229,6 +282,7 @@ async function sync() {
       shop: book.shop,
       since: book.cursor,
       events: book.events.slice(0, 100),
+grant:book.transfer||null,
     }),
     signal: AbortSignal.timeout(20000),
   }).catch(() => {
@@ -246,8 +300,8 @@ async function sync() {
     (book.photos.length || book.events.length)
   )
     throw Error("هوية المحل مختلفة. صدّر الدفتر قبل المتابعة");
-  let items = d.full ? {} : { ...book.items };
-  for (const x of d.items) items[x.id] = x;
+  let items = d.full ? {} : d.items.length?{ ...book.items }:book.items;
+  for(const x of d.items)items[x.id]={...x,country:d.origins?.[x.id]};
   let photos = book.photos.map((x) => ({ ...x }));
   for (let p of photos.filter((x) => !x.sent && d.role === "manager")) {
     const send = await fetch("/api/field-photo", {
@@ -259,7 +313,7 @@ async function sync() {
   }
   await commit({
     ...book,
-    role: d.role,
+    role:d.role,grant:d.grant,transfer:book.events.length>d.ack.length?book.transfer:null,
     shop: d.shop,
     cursor: d.cursor,
     items,
@@ -295,6 +349,7 @@ $("unlock").onclick = () =>
     book = prev
       ? await read(prev)
       : { items: {}, events: [], photos: [], cursor: 0, role: "viewer" };
+if(prev){const journal=await local(undefined,"pending");if(journal){try{const v=await read(journal);if(v.stamp&&v.stamp===book.stamp)book.events=v.events}catch{notice("تعذرت قراءة الحركات المعلقة")}}}
     $("pass").value = "";
     $("gate").hidden = true;
     $("desk").hidden = false;
@@ -309,16 +364,18 @@ $("file").onchange = () =>
   run(async () => {
     const f = $("file").files[0];
     if (!f) return;
-    if (f.size > 5500000) throw Error("اختار صورة أصغر من ٥ ميجا");
+    let imgfile=f
+if(f.size>1800000||/hei[cf]/i.test(f.type+f.name)){try{const img=await createImageBitmap(f),canvas=document.createElement('canvas'),scale=Math.min(1,2400/Math.max(img.width,img.height));canvas.width=img.width*scale;canvas.height=img.height*scale;canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);img.close();imgfile=await new Promise(ok=>canvas.toBlob(ok,'image/jpeg',.94))}catch{throw Error("اختار JPEG من كاميرا الموبايل")}}
+if(!imgfile||imgfile.size>5500000)throw Error('الصورة كبيرة، قرّب من الورقة')
     let data = await new Promise((ok, no) => {
       let r = new FileReader();
       r.onload = () => ok(r.result);
       r.onerror = no;
-      r.readAsDataURL(f);
+      r.readAsDataURL(imgfile);
     });
     await commit({
       ...book,
-      photos: [...book.photos, { data, uuid: crypto.randomUUID() }],
+      photos: [...book.photos, { data, uuid: crypto.randomUUID(),draft:$("notes").value.slice(0,3000) }],
     });
     $("file").value = "";
     notice("الصورة محفوظة في انتظار المزامنة");
@@ -334,7 +391,7 @@ $("save").onclick = () =>
 $("load").onchange = () =>
   run(async () => {
     let imp = await read($("load").files[0]);
-    if (imp.shop !== book.shop || book.events.length || book.photos.length)
+    if (!imp.grant||imp.shop !== book.shop || book.events.length || book.photos.length)
       throw Error("لازم نفس المحل ودفتر فاضي من الطلبات والصور");
     if (
       confirm(
@@ -352,7 +409,7 @@ $("load").onchange = () =>
             .join("\n"),
       )
     )
-      await commit({ ...book, events: imp.events, photos: imp.photos });
+      await commit({ ...book, events: imp.events, photos: imp.photos, transfer:imp.transfer||imp.grant });
   });
 function retry() {
   if (book && !busy && !document.hidden && !book.events.some((e) => e.error))
