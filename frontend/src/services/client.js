@@ -1,17 +1,28 @@
+let workspace;
 export async function api(path, data) {
   let r = await fetch(
     "/api/" + path,
     data === undefined
-      ? {}
+      ? { headers: workspace ? { "X-Workspace": workspace } : {} }
       : {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            ...(workspace ? { "X-Workspace": workspace } : {}),
+            "Content-Type": "application/json",
+          },
           body: data instanceof File ? data : JSON.stringify(data),
         },
   );
   let value = await r.json().catch(() => ({
     detail: "تعذر الاتصال. افتح البرنامج من الكمبيوتر وجرب تاني.",
   }));
+  if (
+    workspace &&
+    (r.status === 401 ||
+      (r.status === 409 && value.detail?.includes("الحساب اتغير")))
+  )
+    location.replace("/");
+  if (path === "info" && r.ok) workspace = value.workspace;
   if (!r.ok) throw Error(value.detail || "راجع العملية");
   return value;
 }

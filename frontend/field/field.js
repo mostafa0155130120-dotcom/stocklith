@@ -532,7 +532,7 @@ async function sync() {
     const send = await fetch("/api/field-photo", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(p),
+      body: JSON.stringify({ ...p, shop: book.shop }),
     }).catch(() => null);
     if (send?.ok) p.sent = true;
   }

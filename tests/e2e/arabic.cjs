@@ -7,6 +7,7 @@ const { chromium } = require("playwright-core"),
   try {
     const c = await b.newContext({ viewport: { width: 390, height: 844 } }),
       p = await c.newPage();
+    await require("./sign-in.cjs")(p, qaUrl);
     await p.goto(qaUrl + "/field.html");
     await p.waitForFunction(() => navigator.serviceWorker.controller);
     const data =

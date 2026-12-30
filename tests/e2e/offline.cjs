@@ -10,6 +10,7 @@ const { chromium } = require("playwright-core"),
     p.on("pageerror", (e) => console.error(e.message));
     p.on("requestfailed", (r) => console.error(r.url().slice(0, 70)));
     async function open() {
+      await require("./sign-in.cjs")(p, qaUrl);
       await p.goto(qaUrl + "/field.html");
       await p.fill("#pass", "QA offline only 31");
       await p.click("#unlock");

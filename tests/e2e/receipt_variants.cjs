@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
   try {
     const p = await browser.newPage(),
       base = qaUrl;
+    await require("./sign-in.cjs")(p, qaUrl);
     await p.goto(base);
     const cases = [
       [7064, 40, 0, true, false, 255],
@@ -65,6 +66,11 @@ const assert = require("node:assert/strict");
         },
         { params, items, sum },
       );
+      if (process.env.QA32DIR)
+        require("node:fs").writeFileSync(
+          process.env.QA32DIR + "/variant" + i + ".png",
+          Buffer.from(data.split(",")[1], "base64"),
+        );
       const start = Date.now();
       const res = await p.request.post(base + "/api/invoice", {
         headers: { origin: base },

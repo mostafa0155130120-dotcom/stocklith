@@ -9,6 +9,7 @@ const { chromium } = require("playwright-core"),
       viewport: { width: 1366, height: 768 },
     });
     page.setDefaultTimeout(15000);
+    await require("./sign-in.cjs")(page, qaUrl);
     await page.goto(base);
     const photos = [];
     for (const lang of ["en", "ar", "blank"]) {

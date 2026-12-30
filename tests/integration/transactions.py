@@ -16,6 +16,15 @@ def api(path, data=None):
     return json.load(u.urlopen(req, timeout=50))
 
 
+def authenticate():
+    import http.cookiejar, os
+    u.install_opener(u.build_opener(u.HTTPCookieProcessor(http.cookiejar.CookieJar())))
+    api("login",dict(password=os.environ["QA_ADMIN"]))
+
+
+authenticate()
+
+
 def reject(path, payload):
     try:
         api(path, payload)

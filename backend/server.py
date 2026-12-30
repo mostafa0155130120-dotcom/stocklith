@@ -13,7 +13,11 @@ from fastapi.staticfiles import StaticFiles
 
 home = root / ("testdata" if "--test" in sys.argv else "data")
 home.mkdir(exist_ok=True)
-port = 18643 if "--test" in sys.argv else 18651
+testing = "--test" in sys.argv
+port = 18643 if testing else 18651
+if testing and "--isolated-qa" in sys.argv:
+    port = {"A": 18644, "B": 18645, "catalog": 18643}[os.getenv("STOCKLITH_LAB", "catalog")]
+cookie_name = "malek31" if not testing else f"stocklith_qa_{port}"
 url = f"http://127.0.0.1:{port}"
 
 
@@ -25,7 +29,13 @@ from postgres_store import connect
 
 
 def database():
-    return connect(home, tools, 18663 if "--isolated-qa" in sys.argv and port == 18643 else port)
+    return connect(
+        home,
+        tools,
+        (28666 - 10000 if port == 18643 else port + 20)
+        if testing and "--isolated-qa" in sys.argv
+        else port,
+    )
 
 
 from classification import norm, groups, classify
@@ -136,6 +146,7 @@ def rebuild():
 def init():
     global db, semantic
     db = database()
+    guard.initialize_identity(home)
     reload()
     items = json.loads(gzip.decompress(Path("catalog.gz").read_bytes()))
     if not parts:
@@ -363,7 +374,7 @@ async def auth(req, call):
     brain.owner.set(
         hashlib.sha256(
             str(
-                req.cookies.get("malek31")
+                req.cookies.get(cookie_name)
                 if req.scope["server"][1] == port
                 else req.cookies.get("mobile")
             ).encode()
@@ -373,6 +384,8 @@ async def auth(req, call):
         return JSONResponse({"detail": "الملف كبير"}, 413)
     local = req.scope["server"][1] == port
     if not local:
+        if not config:
+            return Response(status_code=403)
         if not license_info["active"]:
             return JSONResponse({"detail": "محتاج تفعيل"}, 403)
         access.set(pairing.role_for(req) or "viewer")
@@ -391,15 +404,20 @@ async def auth(req, call):
         return await call(req)
     if not license_info["active"] and req.url.path.startswith("/api/"):
         return JSONResponse({"detail": "محتاج تفعيل"}, 403)
-    if (
-        config
-        and req.url.path.startswith("/api/")
-        and req.url.path != "/api/login"
-        and req.cookies.get("malek31") not in sessions
-    ):
+    user = sessions.get(req.cookies.get(cookie_name))
+    if req.url.path.startswith("/api/") and req.url.path != "/api/login" and not user:
         return JSONResponse({"detail": "اكتب كلمة المرور"}, 401)
-    user = sessions.get(req.cookies.get("malek31"))
     if user:
+        if req.headers.get("x-workspace", brain.owner.get()) != brain.owner.get():
+            return JSONResponse({"detail": "الحساب اتغير، افتح الصفحة من جديد"}, 409)
+        if user["id"] != 1 and (
+            req.url.path.startswith("/api/upload/restore")
+            or req.url.path
+            in ("/api/staff", "/api/shop", "/api/backup", "/api/mobile", "/api/pair-status")
+        ):
+            return JSONResponse({"detail": "للصاحب فقط"}, 403)
+        if req.method == "POST" and req.url.path != "/api/login":
+            user["idle"] = time.monotonic() + 1800
         principal.set(user["uid"])
         access.set(user["role"])
         actor.set(user["name"] + " • الكمبيوتر")
@@ -434,19 +452,19 @@ def login(b: dict):
 
 @app.post("/api/logout")
 def logout(req: Request):
-    if access.get() == "manager":
-        pairing.stop()
-    sessions.discard(req.cookies.get("malek31"))
+    if sessions.get(req.cookies.get(cookie_name), {}).get("id") == 1:
+        pairing.stop(forget=False)
+    sessions.discard(req.cookies.get(cookie_name))
 
 
 @app.get("/api/info")
-def info():
+def info(req: Request):
     with lock:
         facets = {
             k: sorted({x[k] for x in parts.values() if x.get(k)})
             for k in ["cat", "origin", "vehicle"]
         }
-        facets["cat"] = sorted(set(facets["cat"]) | groups.keys())
+        facets["cat"] = sorted(set(facets["cat"]))
         facets["origin"] = sorted(set(brain.catalog.origins.values()))
         facets["subs"] = {
             c: sorted({x["sub"] for x in parts.values() if x["cat"] == c}) for c in facets["cat"]
@@ -459,6 +477,8 @@ def info():
         return dict(
             **facets,
             draftId=draft_id,
+            workspace=brain.owner.get(),
+            owner=sessions.get(req.cookies.get(cookie_name), {}).get("id") == 1,
             user=actor.get(),
             role=access.get(),
             shop=offline.profile(home),
@@ -648,7 +668,7 @@ def backup():
 @app.get("/api/excel")
 def excel():
     wb = openpyxl.Workbook(write_only=True)
-    ws = wb.create_sheet("ملك الياباني")
+    ws = wb.create_sheet("المخزون")
     ws.append(
         "الصنف الكود النوع السعر الرصيد القسم الفرعي المنشأ العربية المسميات المكان الملاحظات".split()
     )
@@ -774,7 +794,7 @@ def mobile_mode(b: dict):
     if b.get("revoke"):
         return pairing.revoke(b["revoke"])
     if b.get("start"):
-        return pairing.start(app, port == 18643, b)
+        return pairing.start(app, testing, b)
     pairing.stop()
     return True
 
@@ -786,7 +806,7 @@ def pair_status():
 
 @app.get("/api/license")
 def license_status():
-    return license_info
+    return dict(license_info, setup=not config, profileExists=(home / "shop.json").exists())
 
 
 @app.post("/api/activate")
@@ -829,11 +849,7 @@ async def live(ws: WebSocket):
             license_info["active"]
             and ws.headers.get("origin") == origin
             and ws.headers.get("host") == origin.split("://")[-1]
-            and (
-                (not config or ws.cookies.get("malek31") in sessions)
-                if local
-                else bool(pairing.role_for(ws))
-            )
+            and (ws.cookies.get(cookie_name) in sessions if local else bool(pairing.role_for(ws)))
         )
 
     if not allowed():
@@ -890,7 +906,7 @@ if __name__ == "__main__":
         pass
     init()
     child = None
-    if not model_ready() and engine_port == 11497:
+    if port not in (18644, 18645) and not model_ready() and engine_port == 11497:
         child = offline.launch(home, engine_port)
     if "--test" not in sys.argv and "--quiet" not in sys.argv:
         if engine_port == 11434 and not model_ready():

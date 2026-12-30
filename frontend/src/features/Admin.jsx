@@ -13,14 +13,15 @@ export function dateLabel(value) {
     (h ? "، " + (+h % 12 || 12) + ":" + m + " " + (+h >= 12 ? "م" : "ص") : "")
   );
 }
-export function Admin({ api, go, order }) {
+export function Admin({ api, go, order, owner }) {
   const [users, U] = useState([]),
     [files, F] = useState([]),
     [err, E] = useState("");
   useEffect(() => {
-    api("staff")
-      .then(U)
-      .catch((e) => E(e.message));
+    if (owner)
+      api("staff")
+        .then(U)
+        .catch((e) => E(e.message));
     api("received")
       .then(F)
       .catch((e) => E(e.message));
@@ -48,11 +49,16 @@ export function Admin({ api, go, order }) {
             تكرار الكود
           </button>
         </div>
-        <details>
+        <details hidden={!owner}>
           <summary>حسابات الموظفين</summary>
           {users.map((x) => (
             <p key={x.id}>
-              {x.name} · {x.role === "seller" ? "بيع" : "بحث"}{" "}
+              {x.name} ·{" "}
+              {x.role === "manager"
+                ? "مدير"
+                : x.role === "seller"
+                  ? "بيع"
+                  : "بحث"}{" "}
               <button
                 onClick={() =>
                   confirm("تقفل الحساب؟") && save({ remove: x.id })
@@ -81,6 +87,7 @@ export function Admin({ api, go, order }) {
             <select name="role">
               <option value="viewer">بحث</option>
               <option value="seller">بيع</option>
+              <option value="manager">مدير عمليات</option>
             </select>
             <button className="green">إضافة موظف</button>
           </form>
