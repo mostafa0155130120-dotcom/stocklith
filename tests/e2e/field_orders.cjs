@@ -101,7 +101,7 @@ const { chromium } = require("playwright-core"),
     assert.match(await p.innerText("#queue"), /561.5/);
     await c.setOffline(false);
     await p.waitForFunction(() =>
-      document.querySelector("#basket").innerText.includes("حركة"),
+      document.querySelector("#basket").innerText.includes("بيع • حركة"),
     );
     await p.click("#sync");
     await p.waitForFunction(() => !document.querySelector("#desk").inert);
@@ -110,6 +110,52 @@ const { chromium } = require("playwright-core"),
     const log = (await api("history", { q: x.code })).items[0];
     assert.equal(log.kind, "بيع");
     assert.equal(log.lineTotal, 421.5);
+    // A manager can retrieve a desktop receipt that never existed on this device.
+    const item = await find(x);
+    const preview = await api("prepare", {
+      kind: "بيع",
+      lines: [{ id: x.id, qty: 2, rev: item.rev }],
+    });
+    await api("commit", { ticket: preview.ticket });
+    const original = (await api("history", { q: x.code })).items[0];
+    await api("change", {
+      id: x.id,
+      op: "سعر",
+      price: 205,
+      rev: original.after.rev,
+    });
+    await p.click("#sync");
+    await p.waitForFunction(() => !document.querySelector("#desk").inert);
+    p.removeAllListeners("dialog");
+    p.on("dialog", (d) =>
+      d.accept(
+        d.type() === "prompt"
+          ? d.message().includes("رقم حركة")
+            ? String(original.id)
+            : "١"
+          : undefined,
+      ),
+    );
+    await p.getByText("استرجاع بيع برقم الحركة").click();
+    const eligible = p.getByRole("button", { name: /المتبقي للمرتجع/ });
+    await eligible.waitFor();
+    await c.setOffline(true);
+    await open();
+    await eligible.click();
+    await p.waitForFunction(() =>
+      document.querySelector("#queue").innerText.includes("مرتجع"),
+    );
+    await c.setOffline(false);
+    await p.waitForFunction(
+      () => !document.querySelector("#queue").innerText.includes("مرتجع"),
+    );
+    const refund = (await api("history", { q: x.code })).items[0];
+    assert.equal(refund.lineTotal, 140.5);
+    assert.equal(refund.kind, "مرتجع");
+    assert.equal(refund.after.qty, 5);
+    await p.getByText("استرجاع بيع برقم الحركة").click();
+    await eligible.waitFor();
+    assert.match(await eligible.textContent(), /140.5/);
     assert.deepEqual(errors, []);
     console.log(
       "PASS Chrome offline fitment, alias, wrong-year exclusion, encrypted draft reload, repeated SKU, 2-line ledger, replay",

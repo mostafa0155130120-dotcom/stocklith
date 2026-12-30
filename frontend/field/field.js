@@ -85,10 +85,12 @@ async function read(file) {
 }
 async function commit(data) {
   if (
-    data.basket === book.basket &&
-    data.items === book.items &&
-    data.photos === book.photos &&
-    book.stamp
+    book.stamp &&
+    // Only event changes belong in the lightweight journal. All other state
+    // (including receipts, permissions and transfers) must survive a restart.
+    Object.keys({ ...book, ...data }).every(
+      (k) => k === "events" || data[k] === book[k],
+    )
   ) {
     await local(
       await pack({ stamp: book.stamp, events: data.events }),
@@ -203,33 +205,84 @@ function renderBasket() {
       }),
     );
   }
-  for (const order of book.receipts || []) {
-    const text =
-      order.op + " • حركة " + order.receipt + " • " + order.amount + " ج";
-    button("basket", text, () =>
+  if (!cart && book.role === "manager")
+    button("basket", "استرجاع بيع برقم الحركة", () =>
       run(async () => {
-        if (order.op !== "بيع" || book.role !== "manager" || cart) {
-          alert(describe(order.lines));
-          return;
-        }
-        if (!confirm(describe(order.lines) + "\nتسجيل مرتجع من البيع ده؟"))
-          return;
-        const lines = [];
-        for (const line of order.lines) {
-          const x = expected(book.items[line.id]);
-          const n = prompt(
-            "عدد المرتجع من " + x.name + " (صفر لتخطي البند)",
-            "0",
+        const input = prompt(
+          "رقم حركة البيع من السجل • محتاج اتصال بالكمبيوتر",
+        );
+        if (input === null) return;
+        const sale = Number(
+          input.replace(/[٠-٩]/g, (n) => "٠١٢٣٤٥٦٧٨٩".indexOf(n)),
+        );
+        if (!Number.isSafeInteger(sale) || sale <= 0)
+          throw Error("اكتب رقم حركة صحيح");
+        const response = await fetch("/api/sync3", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ findSale: sale, scope, shop: book.shop }),
+          signal: AbortSignal.timeout(10000),
+        }).catch(() => null);
+        if (!response)
+          throw Error(
+            "اتصل بالكمبيوتر لاسترجاع البيع. الإيصالات المحفوظة لسه متاحة.",
           );
-          if (n === null) return;
-          if (!Number.isInteger(+n) || +n < 0 || +n > line.n || x.blocked)
-            throw Error("راجع المرتجع والرصيد");
-          if (+n) lines.push({ ...line, n: +n, rev: x.rev, oldQty: x.qty });
-        }
-        await queueOrder("مرتجع", lines, { sale: order.receipt });
+        const data = await response.json();
+        if (!response.ok) throw Error(data.detail || "تعذر استرجاع البيع");
+        if (data.shop !== book.shop || data.scope !== scope)
+          throw Error("البيع تابع لدفتر مختلف");
+        const receipt = data.sale;
+        await commit({ ...book, lookup: receipt });
+        notice("البيع اتحفظ. افتح المتبقي للمرتجع وراجع الكمية.");
       }),
     );
+  const orders =
+    book.lookup && book.role === "manager"
+      ? [
+          book.lookup,
+          ...(book.receipts || []).filter(
+            (x) => x.receipt !== book.lookup.receipt,
+          ),
+        ]
+      : book.receipts || [];
+  for (const order of orders) {
+    const text =
+      order === book.lookup
+        ? "المتبقي للمرتجع • حركة " +
+          order.receipt +
+          " • " +
+          amountOf(order.lines) +
+          " ج"
+        : order.op + " • حركة " + order.receipt + " • " + order.amount + " ج";
+    button("basket", text, () => run(() => returnSale(order)));
   }
+}
+
+async function returnSale(order) {
+  if (order.op !== "بيع" || book.role !== "manager" || book.basket) {
+    alert(describe(order.lines));
+    return;
+  }
+  if (book.events.some((event) => event.sale === order.receipt))
+    throw Error("في مرتجع معلّق للحركة دي، زامنه الأول");
+  if (!confirm(describe(order.lines) + "\nتسجيل مرتجع من البيع ده؟")) return;
+  const lines = [];
+  for (const line of order.lines) {
+    const item = book.items[line.id];
+    if (!item || item.archived)
+      throw Error("راجع حالة الصنف وزامن الدفتر الأول");
+    const x = expected(item);
+    const value = prompt(
+      "عدد المرتجع من " + x.name + " (صفر لتخطي البند)",
+      "0",
+    );
+    if (value === null) return;
+    const n = Number(value.replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+    if (!Number.isInteger(n) || n < 0 || n > line.n || x.blocked)
+      throw Error("راجع المرتجع والرصيد");
+    if (n) lines.push({ ...line, n, rev: x.rev, oldQty: x.qty });
+  }
+  await queueOrder("مرتجع", lines, { sale: order.receipt });
 }
 async function reviewConflict(event) {
   const rows = [],
@@ -791,6 +844,14 @@ async function sync() {
   await commit({
     ...book,
     role: d.role,
+    lookup:
+      d.role === "manager" &&
+      !book.events.some(
+        (e) =>
+          e.sale === book.lookup?.receipt && e.sale && d.ack.includes(e.uuid),
+      )
+        ? book.lookup
+        : null,
     receipts: [
       ...book.events
         .filter((e) => e.lines && d.receipts?.[e.uuid])
@@ -814,7 +875,7 @@ async function sync() {
   });
   notice(
     d.errors.length
-      ? "في تعارض، راجع الحركات واحذف الطلب القديم وأعد إدخاله بعد المراجعة"
+      ? "في تعارض، راجع الرصيد والسعر واختار إعادة المراجعة قبل الإرسال"
       : book.photos.some((p) => !p.sent)
         ? "في صور مستنية الإرسال"
         : "المزامنة تمت",

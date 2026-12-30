@@ -590,6 +590,44 @@ def field_order(s, row, role):
     return event
 
 
+def sale_for_return(shop, number):
+    """Reconstruct returnable quantities from the original sale across devices."""
+    saved = shop.logs.get(number) if type(number) is int else None
+    shop.require(
+        saved and saved.get("kind") == "بيع" and saved.get("group") and not saved.get("reversed"),
+        "راجع رقم الحركة، البيع غير متاح",
+    )
+    group = saved["group"]
+    remaining = {}
+    for event in shop.logs.values():
+        if event.get("reversed") or event.get("undoOf"):
+            continue
+        if event.get("group") != group and event.get("saleGroup") != group:
+            continue
+        part_id = event["after"]["id"]
+        if event.get("kind") == "بيع" and event.get("group") == group:
+            unit = event.get("unit")
+            shop.require(
+                type(unit) in (float, int) and unit > 0 and part_id not in remaining,
+                "راجع تفاصيل الحركة على الكمبيوتر",
+            )
+            remaining[part_id] = dict(
+                id=part_id, unit=unit, n=event["before"]["qty"] - event["after"]["qty"]
+            )
+        elif event.get("kind") == "مرتجع" and event.get("saleGroup") == group:
+            shop.require(part_id in remaining, "راجع ربط المرتجع بالبيع")
+            remaining[part_id]["n"] -= event["after"]["qty"] - event["before"]["qty"]
+    lines = [x for x in remaining.values() if x["n"] > 0]
+    shop.require(lines, "كل الكمية اترجعت بالفعل")
+    return dict(
+        receipt=number,
+        lines=lines,
+        group=group,
+        op="بيع",
+        occurredAt=saved.get("occurredAt") or saved["time"],
+    )
+
+
 def routes(app, s):
     @app.get("/api/trust-root")
     def trust():
@@ -728,6 +766,18 @@ def routes(app, s):
             if not epoch.exists():
                 epoch.write_text(secrets.token_hex(16))
             shop = epoch.read_text()
+            if "findSale" in b:
+                s.require(
+                    role == "manager"
+                    and b.get("scope") == s.notebook_id()
+                    and b.get("shop") == shop
+                    and not b.get("grant")
+                    and not b.get("events"),
+                    "راجع المحل وصلاحية المدير",
+                )
+                return dict(
+                    shop=shop, scope=s.notebook_id(), sale=sale_for_return(s, b["findSale"])
+                )
             import hmac
 
             def signed(d):
