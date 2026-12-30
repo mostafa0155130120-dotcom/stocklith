@@ -58,7 +58,7 @@ def route(s,b):
                 op=prev[1]
                 count={'واحده':1,'اتنين':2,'تلاته':3,'ثلاثه':3,'اربعه':4,'خمسه':5}.get(correction[1],int(correction[1]) if correction[1].isdigit() else None)
                 if op['op'] in ('خصم','زيادة') and count and s.parts[op['id']]['rev']==op['rev']:
-                    return s.assistant.proposal(msg,s.parts[op['id']],op['op'],count,None)
+                    return s.assistant.proposal(msg,s.parts[op['id']],op['op'],count,None,sale=op.get('_sale',False))
             return rec(msg,'اكتب العملية من جديد عشان أراجعها معاك.',ids=ids)
         return s.assistant.ask(b)
     price=re.fullmatch(r'(?:خلي|غير|عدل) سعر (.+?) (\d+) بدل (\d+)',norm)
@@ -158,6 +158,7 @@ def stage(s,mode,raw,maps=None):
         def identity(x):return tuple(s.norm(x.get(k)) for k in ('name','brand','origin','vehicle','model','years'))
         for x in list(s.parts.values()):
             existing[x.get('code','').casefold() or identity(x)].append(x)
+        normalized={s.brain.recode(x['code']):x['code'].casefold() for x in list(s.parts.values()) if x['code']}
         for title,rows in sheets(raw):
             if not rows:continue
             i=max(range(min(len(rows),60)),key=lambda j:sum(s.norm(v) in labels for v in rows[j]))
@@ -185,6 +186,9 @@ def stage(s,mode,raw,maps=None):
                         if n!=None and (not 0<=n<1e9 or k=='qty' and not n.is_integer()):raise ValueError()
                         item[k]=int(n) if k=='qty' and n!=None else n
                 except ValueError:errors.append(src+' • راجع الأرقام');continue
+                compact=s.brain.recode(item['code'])
+                if item['code'] and (not compact or normalized.setdefault(compact,item['code'].casefold())!=item['code'].casefold()):
+                    errors.append(src+' • تعارض كود بعد حذف الفواصل، راجع الهوية');continue
                 key=item['code'].casefold() or identity(item)
                 if key in seen:dupes+=1;errors.append(src+' • تكرار');continue
                 seen.add(key)
@@ -248,7 +252,7 @@ def routes(app,s):
         folder=s.home/'invoices-inbox';folder.mkdir(exist_ok=True)
         dest=folder/(key+'.jpg')
         with s.lock:
-            if b.get('draft'):dest.with_suffix('.txt').write_text(str(b['draft'])[:3000],'utf8')
+            if b.get('draft'):dest.with_suffix('.txt').write_text(str(b['draft']),'utf8')
             if not dest.exists():
                 img=s.paper.render(raw)[0]
                 tmp=dest.with_suffix('.tmp')
@@ -279,16 +283,17 @@ def routes(app,s):
     @app.get('/api/template')
     def template():return workbook([[v.split('|')[0] for v in headers.values()]])
     @app.get('/api/report')
-    def report(start:str='',end:str='',kind:str='',q:str='',cat:str='',origin:str='',mode:str='',inventory:int=0,brand:str='',vehicle:str='',sub:str='',max:str=''):
+    def report(quality:str='',sort:bool=False,start:str='',end:str='',kind:str='',q:str='',cat:str='',origin:str='',mode:str='',inventory:int=0,brand:str='',vehicle:str='',sub:str='',max:str=''):
         start=guard.date(start);end=guard.date(end)
         with s.lock:
             if inventory:
-                items=s.search(q,dict(cat=cat,origin=origin,mode=mode,brand=brand,vehicle=vehicle,sub=sub,max=max),len(s.parts) or 1)['items']
+                items=s.search(q,dict(quality=quality,sort=sort,cat=cat,origin=origin,mode=mode,brand=brand,vehicle=vehicle,sub=sub,max=max),len(s.parts) or 1)['items']
                 return workbook([[v.split('|')[0] for v in headers.values()]]+[[x.get(k) for k in headers] for x in items])
             rows=[['وقت العملية','وقت الترحيل','تاريخ المستند','وقت التسجيل','المسؤول والجهاز','العملية','الصنف','الكود','الرصيد السابق','الرصيد الجديد','السعر السابق','السعر الجديد','الشراء السابق','الشراء الجديد']]
             for e in s.logs.values():
                 day=(e.get('occurredAt') or e['time'])[:10];a=e.get('before') or {};x=e['after']
                 if start and day<start or end and day>end or kind and kind not in (e.get('kind'),e['op']):continue
+                if q and s.norm(q) not in s.norm(' '.join(str(t or '') for t in [x['name'],x['code'],e.get('device'),e.get('invoice'),e['id']])):continue
                 rows.append([e.get('occurredAt') or (None if e.get('uuid') else e['time']),e.get('syncedAt'),e.get('documentDate'),e['time'],e.get('device'),e.get('kind') or e['op'],x['name'],x['code'],a.get('qty'),x['qty'],a.get('price'),x['price'],a.get('cost'),x.get('cost')])
         return workbook(rows)
     @app.post('/api/sync3')
@@ -341,19 +346,22 @@ def routes(app,s):
                 s.require(uid not in seen or seen[uid]==digest,'العملية مختلفة بنفس الرقم')
                 seen[uid]=digest
                 pending.append((uid,clean,digest,occurred))
+            blocked=set()
             for uid,clean,digest,occurred in pending:
                 if uid in saved:
                     s.require(saved[uid]['request']==digest,'العملية مختلفة بنفس الرقم')
                     ack.append(uid);continue
                 try:
                     with s.db.transaction():
+                        s.require(clean.get('id') not in blocked,'راجع الحركة السابقة لنفس الصنف')
                         e=s.write_change(clean)
                         e.update(uuid=uid,request=digest,occurredAt=occurred,syncedAt=datetime.datetime.now(guard.cairo).isoformat(timespec='seconds'))
+                        e['clockWarning']=bool(occurred and datetime.datetime.fromisoformat(occurred)>datetime.datetime.fromisoformat(e['syncedAt'])+datetime.timedelta(minutes=5))
                         s.put('log',e)
                     x=e['after'];s.logs[e['id']]=e;s.parts[x['id']]=x
                     s.index(x);saved[uid]=e;ack.append(uid)
                 except HTTPException as ex:
-                    errors.append(dict(uuid=uid,error=ex.detail));break
+                    blocked.add(clean.get('id'));errors.append(dict(uuid=uid,error=ex.detail));continue
                 except (KeyError,ValueError,TypeError):raise HTTPException(400,'راجع الحركة')
             cursor=max(s.logs,default=0)
             full=not since or since>cursor or b.get('shop')!=shop

@@ -43,7 +43,8 @@ class Orders:
         ent=s.brain.catalog.parse(name)
         def compatible(x):
             return s.brain.catalog.valid(x['id'],ent) and all(not row.get(k) or not x.get(k) or s.norm(row[k])==s.norm(x[k]) for k in ('vehicle','model','years','brand')) and (not row.get('origin') or s.v3.origin(row)==s.v3.origin(x))
-        exact=[s.parts[i] for i in s.brain.catalog.codes.get(s.brain.ckey(code),()) if not s.parts[i].get('archived') and compatible(s.parts[i])]
+        matched=s.brain.catalog.canonical.get(s.brain.recode(code),())
+        exact=[s.parts[i] for i in matched if not s.parts[i].get('archived') and compatible(s.parts[i])]
         choices=exact
         if not choices and name:
             result=s.search(name,limit=10)
@@ -53,7 +54,7 @@ class Orders:
                 for i in s.brain.catalog.codes[near]:
                     x=s.parts[i]
                     if compatible(x) and not x.get('archived') and not any(y['id']==i for y in choices):choices.append(x)
-        return [dict(id=x['id'],rev=x['rev'],name=x['name'],code=x['code'],brand=x['brand'],qty=x['qty'],cost=x.get('cost'),price=x['price'],similar=bool(code and not exact or x.get('similar')),codeConflict=bool(code and not exact)) for x in choices[:10]]
+        return [dict(id=x['id'],rev=x['rev'],name=x['name'],code=x['code'],brand=x['brand'],qty=x['qty'],cost=x.get('cost'),price=x['price'],similar=bool(code and len(exact)!=1 or x.get('similar')),codeConflict=bool(code and len(exact)!=1),duplicateCode=len(matched)>1) for x in choices[:10]]
 
     def prepare(self,b):
         s=self.s
@@ -71,6 +72,16 @@ class Orders:
         hashes=[hashlib.sha256(base64.b64decode(page.split(',')[-1],validate=True)).hexdigest() for page in pages]
         s.require(len(set(hashes))==len(hashes),'صورة مكررة في الفاتورة')
         digest=hashes[0] if hashes else b.get('digest','')
+        reviews=b.get('pageReviews',[]) if pages else []
+        if pages:
+            s.require(isinstance(reviews,list) and len(reviews)==len(pages),'راجع كل صفحات الفاتورة')
+            s.require(all(type(row.get('page'))==int and 0<=row['page']<len(pages) for row in b['lines']),'حدد الصفحة لكل بند')
+            for i,review in enumerate(reviews):
+                linked=[r for r in b['lines'] if r['page']==i]
+                if linked:
+                    s.require(review.get('state')=='reviewed' and review.get('count')==len(linked),'في صفحة لسه مش متراجعة')
+                else:
+                    s.require(s.access.get()=='manager' and review.get('state')=='empty' and len(str(review.get('reason') or '').strip())>=8,'لازم تراجع الصفحة الفاضية وتكتب سبب واضح')
         changes=[]
         seen=set()
         total=Decimal(0)
@@ -93,6 +104,10 @@ class Orders:
                 s.require(type(n)==int and (n>0 or n==0 and op=='جرد'),'راجع الكمية')
                 s.require(op=='جرد' or x['qty'] is not None,'سجّل الرصيد الأول')
                 s.require(op!='خصم' or x['qty']>=n,'الرصيد غير كافي • '+x['name'])
+            if pages:change['page']=row['page']
+            if kind=='مرتجع' and b.get('sale'):
+                change['unit']=row['_original']
+                total+=Decimal(str(change['unit']))*n
             if kind in ('بيع','توريد'):
                 unit=x['price'] if kind=='بيع' else row.get('cost')
                 s.require(type(unit) in (int,float) and 0<unit<1e10,'راجع سعر الوحدة')
@@ -111,8 +126,8 @@ class Orders:
         ticket=secrets.token_urlsafe(24)
         self.pending={k:v for k,v in self.pending.items() if v[0]>time.monotonic()-600}
         self.pending[ticket]=(time.monotonic(),dict(owner=s.brain.owner.get(),saleGroup=b.get('saleGroup') if kind=='مرتجع' else None,reason=str(b.get('reason') or '')[:160],date=str(b.get('date') or '')[:50],discount=str(b.get('discount') or '')[:40],kind=kind,key=key,digest=digest,number=ref,supplier=supplier,
-                                 pages=pages,hashes=hashes,adjustment=float(adjustment),declared=float(declared),lines=changes,total=float(total),group=secrets.token_hex(12)))
-        return dict(ticket=ticket,total=float(total),lines=changes)
+                                 pageReviews=reviews,pages=pages,hashes=hashes,adjustment=float(adjustment),declared=float(declared),lines=changes,total=float(total),group=secrets.token_hex(12)))
+        return dict(ticket=ticket,pageReviews=reviews,future=bool(b.get('date') and b['date']>s.datetime.datetime.now(s.guard.cairo).date().isoformat()),total=float(total),lines=changes)
 
     def commit(self,ticket):
         s=self.s
@@ -152,11 +167,11 @@ class Orders:
         s=self.s
         with s.lock:
             rows=[e for e in s.logs.values() if group and e.get('group')==group]
-            s.require(rows,'الحركة مش موجودة')
+            s.require(rows and not any(r.get('reversed') for r in rows),'الحركة غير متاحة للتراجع')
             s.require(not any(e.get('saleGroup')==group and not e.get('reversed') for e in s.logs.values()),'ارجع المرتجع الأول')
             first=max(s.logs)+1
             with s.db.transaction():
-                events=[s.write_change(dict(op='تراجع',event=e['id'],id=e['after']['id'],rev=e['after']['rev']),first+j) for j,e in enumerate(rows)]
+                events=[s.write_change(dict(op='تراجع',event=e['id'],id=e['after']['id'],rev=s.parts[e['after']['id']]['rev']),first+j) for j,e in enumerate(rows)]
                 if rows[0]['id'] in s.bills:
                     bill=dict(s.bills[rows[0]['id']],reversed=True)
                     s.put('bill',bill)

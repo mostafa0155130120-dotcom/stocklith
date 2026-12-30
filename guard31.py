@@ -14,6 +14,7 @@ def check(ok,msg='راجع البيانات المطلوبة'):
 def date(value):
     if value in (None,''):return ''
     check(isinstance(value,str))
+    value=value.strip().translate(str.maketrans('٠١٢٣٤٥٦٧٨٩','0123456789'))
     for fmt in ('%Y-%m-%d','%d/%m/%Y','%d-%m-%Y','%d.%m.%Y'):
         try:
             d=datetime.datetime.strptime(value,fmt).date()
@@ -71,6 +72,7 @@ def verify_return(s,b):
         returned=sum(x['after']['qty']-x['before']['qty'] for x in relevant if x.get('saleGroup')==e['group'])
         check(n<=sold-returned,'المرتجع أكبر من الكمية المباعة المتبقية')
         b['saleGroup']=e['group']
+        item['_original']=next(x['unit'] for x in relevant if x.get('group')==e['group'] and x.get('kind')=='بيع')
 
 def digest(payload):
     return hashlib.sha256(json.dumps(payload,sort_keys=True,separators=(',',':'),ensure_ascii=False,allow_nan=False).encode()).hexdigest()
@@ -96,7 +98,23 @@ def verify(d):
     for e in d['log']:
         check(e['after']['id'] in ids and (not e.get('before') or e['before']['id']==e['after']['id']))
     for e in d['chat']:check(isinstance(e.get('text'),str) and isinstance(e.get('answer'),str))
-    for e in d['bill']:check(isinstance(e.get('lines'),list) and isinstance(e.get('supplier'),str))
+    for e in d['bill']:
+        check(isinstance(e['supplier'],str) and e['supplier'].strip() and isinstance(e['number'],str) and e['number'].strip())
+        check(isinstance(e['time'],str) and isinstance(e['group'],str) and e['group'])
+        check(isinstance(e['lines'],list) and 0<len(e['lines'])<=500)
+        check(isinstance(e['pages'],list) and isinstance(e['hashes'],list) and len(e['hashes'])==len(e['pages'])<=12)
+        for page,h in zip(e['pages'],e['hashes']):
+            check(hashlib.sha256(base64.b64decode(page.split(',')[-1],validate=True)).hexdigest()==h)
+        for line in e['lines']:
+            check(type(line['id'])==int and line['id'] in ids and type(line['n'])==int and line['n']>0)
+            price(line['unit'])
+            check(all(isinstance(line[k],str) for k in ('name','code','brand')))
+        check(type(e['total']) in (int,float) and abs(math.fsum(r['unit']*r['n'] for r in e['lines'])-e['total'])<.005)
+    for e in d['log']:
+        check(isinstance(e['op'],str) and isinstance(e['time'],str))
+        datetime.datetime.fromisoformat(e['time'])
+        check(type(e['after']['rev'])==int and isinstance(e['after']['code'],str))
+    for e in d['chat']:check(all(type(i)==int and i in ids for i in e.get('ids',[])))
 
 class Sessions(dict):
     def get(self,key,default=None):
@@ -120,11 +138,11 @@ def login(s,b):
         hits.append(now);raise HTTPException(400,'كلمة المرور غلط')
     if b.get('new'):
         check(not name and isinstance(b['new'],str) and len(b['new'])>=10,'راجع اسم المدير وكلمة المرور')
-        salt=secrets.token_hex(16);user=dict(id=1,salt=salt,hash=pw(b['new'],salt))
+        salt=secrets.token_hex(16);user=dict(id=1,uid=(user or {}).get('uid') or secrets.token_hex(16),salt=salt,hash=pw(b['new'],salt))
         s.put('config',user);s.config[1]=user;s.pairing.stop();s.sessions.clear()
     fails.pop(key,None)
     token=secrets.token_urlsafe()
-    s.sessions[token]=dict(id=user['id'],role=user.get('role','manager'),name=name or 'المدير',expires=now+8*3600)
+    s.sessions[token]=dict(id=user['id'],uid=user.get('uid') or hashlib.sha256(user['salt'].encode()).hexdigest(),role=user.get('role','manager'),name=name or 'المدير',expires=now+8*3600)
     r=JSONResponse(True);r.set_cookie('malek31',token,max_age=28800,httponly=True,samesite='strict')
     return r
 
@@ -153,7 +171,7 @@ def routes(s):
                 check(2<=len(name)<=60 and name!='المدير' and all(x.get('name')!=name for x in s.config.values()),'اسم الموظف مكرر أو ناقص')
                 check(b.get('role') in ('viewer','seller') and isinstance(b.get('password'),str) and len(b['password'])>=10,'حدد الصلاحية وكلمة مرور ١٠ حروف على الأقل')
                 salt=secrets.token_hex(16);i=max(s.config)+1
-                x=dict(id=i,name=name,role=b['role'],salt=salt,hash=pw(b['password'],salt));s.put('config',x);s.config[i]=x
+                x=dict(id=i,uid=secrets.token_hex(16),name=name,role=b['role'],salt=salt,hash=pw(b['password'],salt));s.put('config',x);s.config[i]=x
         return staff()
     @app.post('/api/history')
     def history(b:dict):
@@ -163,12 +181,13 @@ def routes(s):
             rows=[x for x in reversed(s.logs.values()) if (not start or (x.get('occurredAt') or x['time'])[:10]>=start) and (not end or (x.get('occurredAt') or x['time'])[:10]<=end) and (not kind or kind in (x.get('kind'),x['op'])) and (not q or q in s.norm(' '.join(str(y or '') for y in [x['after']['name'],x['after']['code'],x.get('device'),x.get('invoice'),x['id']])))]
             return dict(count=len(rows),items=rows[offset:offset+40])
     @app.get('/api/families')
-    def candidates():
+    def candidates(offset:int=0):
+        check(offset>=0)
         groups=defaultdict(list)
         for x in list(s.parts.values()):
             if not x.get('family') and not x.get('archived') and x.get('name'):
                 groups[tuple(s.norm(x.get(k)) for k in ('name','vehicle','model','years','fits','sub'))].append(x)
-        return sorted([v for v in groups.values() if len(v)>1],key=lambda v:not any(x['qty']==0 for x in v))[:40]
+        return sorted([v for v in groups.values() if len(v)>1],key=lambda v:not any(x['qty']==0 for x in v))[offset:offset+40]
     @app.post('/api/families')
     def confirm(b:dict):
         with s.lock:

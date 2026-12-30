@@ -40,7 +40,7 @@ class Assistant:
             s.chats[row['id']]=row
         return dict(**row,op=op,items=items,**extra)
 
-    def proposal(self,msg,x,op,n,price,alias='',ai=False):
+    def proposal(self,msg,x,op,n,price,alias='',ai=False,sale=False):
         s=self.s
         data=dict(op=op,id=x['id'],rev=x['rev'])
         if op in ('خصم','زيادة'):
@@ -69,6 +69,11 @@ class Assistant:
             line='تراجع عن '+event['op']+' بتاريخ '+event['time']
         else:raise ValueError(op)
         key=secrets.token_urlsafe(20)
+        if op=='خصم' and (sale or re.search(r'\b(بيع|بعت|خد)\b',s.norm(msg))):
+            if not x.get('price'):return self.record(msg,'راجع سعر البيع الأول.',[x])
+            data['_sale']=True
+            data.pop('price',None)
+            line=f"بيع {n} × {money(x['price'])} = {money(n*x['price'])} • الرصيد بعد البيع {x['qty']-n}"
         data['_owner']=(s.brain.owner.get(),s.brain.thread.get())
         self.pending[key]=(time.monotonic(),data)
         return self.record(msg,line+'\n'+label(x)+'\nأأكد ولا ألغي؟',op=op,ids=[x['id']],ai=ai,token=key)
@@ -149,7 +154,14 @@ class Assistant:
             return self.record(msg,'تمام، نبدأ من جديد.',op='دردشة')
         if q in ('ايوه','ايوا','اكد','تمام','نفذ','اه','ماشي','اكد العمليه','ايوه اكد','اوك','موافق'):
             if not proposal:return self.record(msg,'مفيش عملية مستنية تأكيد دلوقتي. قولّي عايز تعمل إيه؟',ids=ids)
-            try:event=s.change(proposal[1])
+            try:
+                d=proposal[1]
+                if d.get('_sale'):
+                    with s.lock:
+                        preview=s.orders_api.prepare(dict(kind='بيع',lines=[dict(id=d['id'],rev=d['rev'],qty=d['n'])]))
+                        group=s.orders_api.commit(preview['ticket'])['group']
+                        event=next(e for e in reversed(s.logs.values()) if e.get('group')==group)
+                else:event=s.change(d)
             except s.HTTPException as e:return self.record(msg,e.detail,ids=ids)
             x=event['after']
             alert=''

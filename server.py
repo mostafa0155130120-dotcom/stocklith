@@ -61,6 +61,8 @@ groups['قطع متنوعة']+='|كرسي|قلب|طلمبة|عمود|بلف|ما
 rules=[(g,w,re.compile(r'(?<!\w)'+norm(w)+r'(?:ات|ه)?(?!\w)')) for g,words in groups.items() for w in words.split('|')]
 def classify(x):
     title=norm(x['name'])
+    if re.search(r'فواني\s+(?:ال)?رشاش',title):
+        x.update(cat='الموتور',sub='رشاشات');return
     hits=[(m.start(),i,g,w) for i,(g,w,r) in enumerate(rules) if (m:=r.search(title))]
     _,_,cat,sub=min(hits,default=(0,0,'غير مصنف','أخرى'))
     x.update(cat=cat,sub=sub)
@@ -72,6 +74,7 @@ import offline,asyncio
 from fastapi import WebSocket
 from contextvars import ContextVar
 access=ContextVar('access',default='manager')
+principal=ContextVar('principal',default='local')
 actor=ContextVar('actor',default='الكمبيوتر')
 pairing=mobile.Pairing(home)
 license_info=offline.entitlement(home)
@@ -105,6 +108,9 @@ def grams(s):
     return {s[i:i+2] for i in range(len(s)-1)}
 vocabulary=set()
 def index(x):
+    x.pop('suggestedCategory',None)
+    if x.get('cat')=='الإضاءة' and re.search(r'فواني\s+(?:ال)?رشاش',norm(x['name'])):
+        x['suggestedCategory']='الموتور • رشاشات'
     vocabulary.update(norm(str(x.get("name",""))+" "+str(x.get("alias",""))).split())
     vectors[x['id']]=grams(norm(x['name']))
     keys[x['id']]=norm(' '.join(str(x.get(k,'')) for k in 'name code brand origin vehicle alias cat sub fits years model alternatives'.split()))
@@ -244,6 +250,7 @@ async def auth(req,call):
         if not license_info['active']:return JSONResponse({'detail':'محتاج تفعيل'},403)
         access.set(pairing.role_for(req) or 'viewer')
         device=pairing.devices.get(mobile.digest(req.cookies.get('mobile','')),{})
+        principal.set('mobile-'+brain.owner.get())
         actor.set(device.get('name','موبايل')+' '+device.get('id','')[:4])
         return await pairing.handle(req,call)
     access.set('manager')
@@ -254,6 +261,7 @@ async def auth(req,call):
         return JSONResponse({'detail':'اكتب كلمة المرور'},401)
     user=sessions.get(req.cookies.get('malek31'))
     if user:
+        principal.set(user['uid'])
         access.set(user['role']);actor.set(user['name']+' • الكمبيوتر')
         path=req.url.path
         if user['role']!='manager' and path.startswith('/api/') and path not in ('/api/info','/api/search','/api/related','/api/logout','/api/version','/api/login','/api/sync3') and not (user['role']=='seller' and path in ('/api/change','/api/prepare','/api/commit','/api/receipt')):
@@ -275,7 +283,10 @@ def info():
         facets['origin']=sorted(set(brain.catalog.origins.values()))
         facets['subs']={c:sorted({x['sub'] for x in parts.values() if x['cat']==c}) for c in facets['cat']}
         admin=access.get()=='manager'
-        return dict(**facets,user=actor.get(),role=access.get(),shop=offline.profile(home),ram=ram,licenseKind=license_info.get('kind',''),embeddings=len(parts),semanticReady=semantic is not None,locked=bool(config),history=list(logs.values())[-120:][::-1] if admin else [],chats=[x for x in chats.values() if x.get('session')==brain.owner.get()][-25:] if admin else [],ai=model_ready(),counts={c:sum(x['cat']==c and not x.get('archived') for x in parts.values()) for c in facets['cat']})
+        store=home/'sync-store'
+        if not store.exists():store.write_text(secrets.token_hex(16))
+        draft_id=hashlib.sha256((store.read_text()+':'+principal.get()).encode()).hexdigest()
+        return dict(**facets,draftId=draft_id,user=actor.get(),role=access.get(),shop=offline.profile(home),ram=ram,licenseKind=license_info.get('kind',''),embeddings=len(parts),semanticReady=semantic is not None,locked=bool(config),history=list(logs.values())[-120:][::-1] if admin else [],chats=[x for x in chats.values() if x.get('session')==brain.owner.get()][-25:] if admin else [],ai=model_ready(),counts={c:sum(x['cat']==c and not x.get('archived') for x in parts.values()) for c in facets['cat']})
 @app.post('/api/search')
 def lookup(b:dict):
     with lock:
@@ -332,7 +343,10 @@ def write_change(b,event_id=None):
         x['review']='' if x['price'] and x['qty']!=None else 'راجع الرصيد أو السعر'
     elif op=='تراجع':
         event=logs[b['event']]
-        require(event['after']==old,'في تعديل أحدث على الصنف')
+        if event['after']!=old:
+            require(event_id and event.get('kind')=='بيع' and dict(event['after'],rev=old['rev'])==old,'في تعديل أحدث على الصنف')
+            tail=[r for r in logs.values() if r['id']>event['id'] and r['after']['id']==old['id']]
+            require(tail and len(tail)%2==0 and all(r.get('saleGroup')==event['group'] and r.get('reversed') and u.get('undoOf')==r['id'] for r,u in zip(tail[::2],tail[1::2])),'في حركة مستقلة بعد البيع، راجع السجل')
         x=dict(event['before']) if event['before'] else dict(old,archived=True)
     elif op=='جرد':
         x['qty']=b['n']
@@ -352,6 +366,7 @@ def write_change(b,event_id=None):
     if op in ('تعديل','إضافة') and not old:x.setdefault('minimum',0)
     x['rev']=(old or {}).get('rev',0)+1
     e=dict(device=actor.get(),id=event_id or max(logs,default=0)+1,op=op,before=old,after=x,time=datetime.datetime.now().isoformat(' ',timespec='seconds'))
+    if op=='تراجع':e['undoOf']=b['event']
     put('part',x)
     put('log',e)
     return e
@@ -447,7 +462,8 @@ def invoice(b:dict):
     with lock:
         for row in result['lines']:
             row['choices']=orders_api.match(row)
-            if row.get('code') and (not row['choices'] or row['choices'][0].get('codeConflict')):row['warning']=True;row['confidence']='الكود مختلف • راجع الاسم والكود'
+            if any(x.get('duplicateCode') for x in row['choices']):row['warning']=True;row['confidence']='الكود مكرر، راجع الوصف والعربية'
+            elif row.get('code') and (not row['choices'] or row['choices'][0].get('codeConflict')):row['warning']=True;row['confidence']='الكود مختلف • راجع الاسم والكود'
             remembered=set()
             supplier=norm(result.get('supplier'))
             lookup=norm(row.get('code') or row.get('name'))
