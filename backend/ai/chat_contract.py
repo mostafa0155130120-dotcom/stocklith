@@ -1,6 +1,7 @@
 """Intent vocabulary, output schema and Egyptian stock labels."""
 
 import re
+from typing import Any
 
 WORDS = {
     "واحده": 1,
@@ -52,11 +53,11 @@ SCHEMA = {
 }
 
 
-def money(p):
+def money(p: int | float | None) -> str:
     return f"{p:,.2f}".rstrip("0").rstrip(".") + " جنيه" if p else "السعر مش مسجل"
 
 
-def label(x):
+def label(x: dict[str, Any]) -> str:
     return " • ".join(
         str(k)
         for k in (x["name"] or x["sub"], x.get("brand"), x.get("code"), "#" + str(x["id"]))
@@ -64,13 +65,13 @@ def label(x):
     )
 
 
-def stock(x):
+def stock(x: dict[str, Any]) -> str:
     return (
         "العدد محتاج جرد" if x["qty"] is None else ("خلصت" if x["qty"] == 0 else f"متاح {x['qty']}")
     )
 
 
-def current_price(text):
+def current_price(text: str) -> float | None:
     match = re.search(
         r"(?:سعر\w*|خلي\w*|بـ?)\s*(?:ل|ب)?\s*(\d+(?:[.٫]\d+)?)\s*(?:جنيه|ج)?\s*$", text
     )

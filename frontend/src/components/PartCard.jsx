@@ -1,4 +1,5 @@
 import React from "react";
+import { MatchEvidence } from "./MatchEvidence";
 import { Minus, Plus, Star } from "lucide-react";
 export function PartCard({ x, info, saving, open, save, onChange, money }) {
   return (
@@ -13,12 +14,7 @@ export function PartCard({ x, info, saving, open, save, onChange, money }) {
             {[x.vehicle, x.model, x.years].filter(Boolean).join(" ") || "—"}
             <br />
             <bdi>{x.code || "#" + x.id}</bdi>
-            {x.semantic
-              ? " • قريب في المعنى"
-              : x.similar
-                ? " • اسم مشابه"
-                : ""}{" "}
-            {x.place ? " • " + x.place : ""}
+            <MatchEvidence item={x} /> {x.place ? " • " + x.place : ""}
           </small>
         </span>
       </button>
@@ -26,6 +22,12 @@ export function PartCard({ x, info, saving, open, save, onChange, money }) {
       <span className={"pill " + (!x.qty ? "empty" : x.qty < 3 ? "low" : "")}>
         {x.qty == null ? "مراجعة" : x.qty === 0 ? "نفد" : x.qty + " متاح"}
       </span>
+      {x.need && (
+        <small>
+          رصيد المجموعة {x.need.total} • حد {x.need.threshold} • اطلب{" "}
+          {x.need.order}
+        </small>
+      )}
       <div className="flex adjust">
         <button
           aria-label="زيادة واحدة"

@@ -1,7 +1,8 @@
 """Server-side invariants shared by desktop and paired devices."""
 
-import time, datetime, hashlib, json, secrets, re, threading, gzip, base64, os, math
+import time, datetime, hashlib, json, secrets, re, threading, gzip, base64, os
 from collections import defaultdict
+from decimal import Decimal
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from pathlib import Path
@@ -103,6 +104,8 @@ def change(s, b):
 def verify_return(s, b):
     if b.get("kind") != "مرتجع":
         return
+    # Derive links only from the original sale selected and checked below.
+    b.pop("saleGroup", None)
     sale = str(b.get("sale") or "").strip()
     reason = str(b.get("reason") or "").strip()
     check(s.access.get() == "manager", "المرتجع للمدير")
@@ -195,7 +198,269 @@ def snap(s):
         return gzip.compress(s.pack(d).encode())
 
 
+_FINANCIAL = {"بيع": "خصم", "توريد": "زيادة", "مرتجع": "زيادة"}
+
+
+def _snapshot_matches(actual, expected):
+    # The index rebuild attaches an advisory label. It is not stock data.
+    def stable(snapshot):
+        return {k: v for k, v in snapshot.items() if k not in ("rev", "suggestedCategory")}
+
+    return stable(actual) == stable(expected)
+
+
+def valid_reversal(event, original):
+    """A grouped reversal restores the entire original snapshot, not just the SKU."""
+    try:
+        if (
+            event.get("op") != "تراجع"
+            or original.get("op") == "تراجع"
+            or type(event.get("undoOf")) is not int
+            or event["undoOf"] != original["id"]
+            or event["id"] <= original["id"]
+            or original.get("undoOf") is not None
+            or event.get("kind")
+            or event.get("group")
+            or event.get("reversed")
+            or original.get("group")
+            and original.get("reversed") is not True
+        ):
+            return False
+        old, new = event["before"], event["after"]
+        start, end = original.get("before"), original["after"]
+        kind = original.get("kind")
+        if kind in _FINANCIAL:
+            if not (
+                original.get("group")
+                and original.get("reversed") is True
+                and original["op"] == _FINANCIAL[kind]
+                and start
+                and start["id"] == end["id"]
+                and start["rev"] + 1 == end["rev"]
+            ):
+                return False
+            direction = -1 if kind == "بيع" else 1
+            if (end["qty"] - start["qty"]) * direction <= 0:
+                return False
+        expected = start or dict(end, archived=True)
+        gap = old["rev"] - end["rev"]
+        return (
+            (gap == 0 or kind == "بيع" and gap > 0 and gap % 2 == 0)
+            and new["rev"] == old["rev"] + 1
+            and _snapshot_matches(old, end)
+            and _snapshot_matches(new, expected)
+        )
+    except (KeyError, TypeError, AttributeError):
+        return False
+
+
+def _check_order_lines(groups, undone):
+    """Require a complete batch and a complete undo, including historical pre-ID undos."""
+    used = set()
+    receipts = set()
+    for group, rows in groups.items():
+        first = rows[0]
+        stamps = ("receiptAccount", "receiptSize", "counterSale", "postingVersion")
+        if any(field in r for r in rows for field in stamps):
+            for r in rows:
+                if r.get("unit") is not None:
+                    check("settledQty" in r and "lineTotal" in r)
+                check(isinstance(r.get("time"), str) and isinstance(r["after"].get("brand"), str))
+                if "postingVersion" in r:
+                    check(type(r["postingVersion"]) is int and r["postingVersion"] == 2)
+                check(type(r.get("receiptSize")) is int and r["receiptSize"] == len(rows))
+                check(
+                    type(r.get("counterSale")) is bool
+                    and (not r["counterSale"] or (r.get("kind") == "بيع" and not r.get("uuid")))
+                )
+                check(
+                    all(
+                        isinstance(r.get(k), str) and re.fullmatch("[0-9a-f]{64}", r[k])
+                        for k in ("receiptAccount", "receipt")
+                    )
+                )
+                check(all(r.get(k) == first.get(k) for k in (*stamps, "time")))
+            check(first["receipt"] not in receipts)
+            receipts.add(first["receipt"])
+        check(len({r["after"]["id"] for r in rows}) == len(rows))
+        check(
+            all(
+                r["id"] == first["id"] + j
+                and r.get("kind") == first.get("kind")
+                and r.get("receipt") == first.get("receipt")
+                and r.get("reversed", False) == first.get("reversed", False)
+                and r.get("saleGroup") == first.get("saleGroup")
+                for j, r in enumerate(rows)
+            )
+        )
+        check(all((r["id"] in undone) == bool(first.get("reversed")) for r in rows))
+        if first.get("reversed"):
+            undo = undone[first["id"]]
+            key = undo.get("reversalId")
+            if key is not None:
+                check(isinstance(key, str) and key and key not in used and key not in groups)
+                used.add(key)
+            check(
+                all(
+                    undone[r["id"]]["id"] == undo["id"] + j
+                    and undone[r["id"]].get("reversalId") == key
+                    for j, r in enumerate(rows)
+                )
+            )
+
+
+def verify_postings(logs):
+    """Check linkage and financial direction independently of the backup checksum."""
+    by_id = {row["id"]: row for row in logs}
+    check(len(by_id) == len(logs))
+    groups = defaultdict(list)
+    history = defaultdict(list)
+    undone = {}
+    sales = {}
+    returned = defaultdict(int)
+    for row in sorted(logs, key=lambda r: r["id"]):
+        check(type(row["id"]) is int and row["id"] > 0)
+        unit, group = row.get("unit"), row.get("group")
+        if unit is not None:
+            price(unit)
+        for key in ("occurredAt", "syncedAt"):
+            stamp = row.get(key)
+            if stamp is not None:
+                check(isinstance(stamp, str))
+                datetime.datetime.fromisoformat(stamp)
+        old, new = row.get("before"), row.get("after")
+        for x in [old, new] if old is not None else [new]:
+            check(isinstance(x, dict) and type(x.get("id")) is int and x["id"] > 0)
+            check(type(x.get("rev")) is int and x["rev"] >= 0)
+            check(
+                "qty" in x and (x["qty"] is None or type(x["qty"]) is int and 0 <= x["qty"] < 1e9)
+            )
+        part = new["id"]
+        if old is not None:
+            check(old["id"] == part and new["rev"] == old["rev"] + 1)
+        before = (old or {}).get("qty")
+        after = new["qty"]
+        check(type(row.get("reversed", False)) is bool)
+        check(not row.get("reversed") or group)
+        if group is None:
+            check(not any(key in row for key in ("receiptAccount", "receiptSize", "counterSale")))
+        if group is not None:
+            check(isinstance(group, str) and group.strip())
+            groups[group].append(row)
+        kind = row.get("kind")
+        if kind in _FINANCIAL:
+            check(group and row.get("op") == _FINANCIAL[kind])
+            check(before is not None and after is not None)
+            expected = dict(old, qty=after)
+            if kind == "توريد":
+                expected["cost"] = unit
+            # Older releases copied the original sale unit into the cost field for a
+            # linked refund. Retain and flag this exact historical footprint only.
+            if (
+                kind == "مرتجع"
+                and "postingVersion" not in row
+                and row.get("saleGroup")
+                and unit is not None
+                and new.get("cost") == unit
+            ):
+                expected["cost"] = unit
+            check(_snapshot_matches(new, expected))
+            n = before - after if kind == "بيع" else after - before
+            check(n > 0)
+            if kind == "بيع":
+                check(unit is not None and old.get("price") == unit)
+                sales[group, part] = row
+            elif kind == "توريد":
+                check(unit is not None and new.get("cost") == unit)
+            elif row.get("saleGroup"):
+                key = row["saleGroup"], part
+                sale = sales.get(key)
+                check(sale and sale["id"] not in undone and unit == sale["unit"])
+                returned[key] += n
+                check(returned[key] <= sale["before"]["qty"] - sale["after"]["qty"])
+            else:
+                check(unit is None)
+        else:
+            check(unit is None)
+        check(not row.get("saleGroup") or kind == "مرتجع")
+        if "lineTotal" in row or "settledQty" in row:
+            check(kind in _FINANCIAL and unit is not None)
+            if "settledQty" in row:
+                check(type(row["settledQty"]) is int and row["settledQty"] == n)
+            if "lineTotal" in row:
+                value = row["lineTotal"]
+                check(type(value) in (int, float) and value == float(Decimal(str(unit)) * n))
+        if row.get("undoOf") is not None:
+            link = row["undoOf"]
+            check(type(link) is int and link in by_id and link not in undone)
+            original = by_id[link]
+            check(valid_reversal(row, original), "عكس الحركة لا يطابق الأصل")
+            undone[link] = row
+            if original.get("kind") == "مرتجع" and original.get("saleGroup"):
+                returned[original["saleGroup"], part] -= (
+                    original["after"]["qty"] - original["before"]["qty"]
+                )
+            if original.get("kind") == "بيع":
+                check(not returned[original["group"], part])
+                gap = old["rev"] - original["after"]["rev"]
+                trail = history[part][-gap:] if gap else []
+                check(
+                    len(trail) == gap
+                    and all(
+                        refund["id"] > link
+                        and refund.get("kind") == "مرتجع"
+                        and refund.get("saleGroup") == original["group"]
+                        and undo.get("undoOf") == refund["id"]
+                        for refund, undo in zip(trail[::2], trail[1::2])
+                    )
+                )
+        else:
+            check(not row.get("reversalId"))
+        history[part].append(row)
+    _check_order_lines(groups, undone)
+    return groups
+
+
+def _verify_bill(bill, rows):
+    """Tie the archived document to the original (possibly reversed) purchase postings."""
+    check(rows and rows[0]["id"] == bill["id"] and len(rows) == len(bill["lines"]))
+    check(type(bill.get("reversed", False)) is bool)
+    check(bill.get("kind", "توريد") == "توريد")
+    check(bill.get("reversed", False) == rows[0].get("reversed", False))
+    subtotal = Decimal(0)
+    for row, line in zip(rows, bill["lines"]):
+        check(row.get("kind") == "توريد" and row["after"]["id"] == line["id"])
+        check(row["after"]["qty"] - row["before"]["qty"] == line["n"])
+        check(row["unit"] == line["unit"] and line.get("op", "زيادة") == "زيادة")
+        check("rev" not in line or type(line["rev"]) is int and line["rev"] == row["before"]["rev"])
+        check(all(line[k] == row["after"][k] for k in ("name", "brand", "code")))
+        check(row.get("documentDate", "") == bill.get("date", ""))
+        check(row.get("invoice", "") == bill.get("key", ""))
+        subtotal += Decimal(str(line["unit"])) * line["n"]
+    check(bill["time"] == rows[0]["time"])
+    if bill.get("date"):
+        date(bill["date"])
+    check(type(bill["total"]) in (float, int) and bill["total"] == float(subtotal))
+    declared = bill.get("declared", 0)
+    check(type(declared) in (int, float) and 0 <= declared < 1e15)
+    adjustment = Decimal(str(bill.get("adjustment", 0)))
+    expected = subtotal + adjustment
+    check(expected > 0)
+    # Old manual purchases store an omitted declaration as zero.
+    if declared or adjustment or bill["pages"]:
+        check(declared > 0 and abs(Decimal(str(declared)) - expected) < Decimal("0.005"))
+
+
 def verify(d):
+    try:
+        _verify_archive(d)
+    except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError, IndexError) as ex:
+        raise HTTPException(
+            400, "بيانات النسخة ناقصة أو غير متطابقة. راجع النسخة في بيئة منفصلة."
+        ) from ex
+
+
+def _verify_archive(d):
     check(
         isinstance(d, dict)
         and all(isinstance(d.get(k), list) for k in ("part", "log", "chat", "bill")),
@@ -223,7 +488,14 @@ def verify(d):
                 or re.fullmatch("data:image/(jpeg|png|webp);base64,[a-zA-Z0-9+/=]+", p["logo"])
             )
         )
+    for table in ("part", "log", "chat", "bill"):
+        keys = [r["id"] for r in d[table]]
+        check(all(type(i) is int and i > 0 for i in keys) and len(set(keys)) == len(keys))
+    groups = verify_postings(d["log"])
     for x in d["part"]:
+        check("qty" in x and "price" in x)
+        check(x["qty"] is None or type(x["qty"]) is int and x["qty"] >= 0)
+        check(x["price"] is None or type(x["price"]) in (float, int) and 0 <= x["price"] < 1e10)
         check(type(x["id"]) == int and x["id"] > 0 and type(x["rev"]) == int and x["rev"] >= 0)
         for k in ("code", "name", "brand", "cat", "sub"):
             check(isinstance(x.get(k), str))
@@ -238,7 +510,10 @@ def verify(d):
         )
     for e in d["chat"]:
         check(isinstance(e.get("text"), str) and isinstance(e.get("answer"), str))
+    purchases = {group for group, rows in groups.items() if rows[0].get("kind") == "توريد"}
     for e in d["bill"]:
+        adjustment = e.get("adjustment", 0)
+        check(type(adjustment) in (int, float) and abs(adjustment) < 1e15)
         check(
             isinstance(e["supplier"], str)
             and e["supplier"].strip()
@@ -266,11 +541,17 @@ def verify(d):
             )
             price(line["unit"])
             check(all(isinstance(line[k], str) for k in ("name", "code", "brand")))
-        check(
-            type(e["total"]) in (int, float)
-            and abs(math.fsum(r["unit"] * r["n"] for r in e["lines"]) - e["total"]) < 0.005
-        )
+        check(e["group"] in purchases)
+        purchases.remove(e["group"])
+        _verify_bill(e, groups[e["group"]])
+    check(not purchases, "في حركات توريد بدون مستند مرتبط")
     for e in d["log"]:
+        for snapshot in [e["after"]] + ([e["before"]] if e.get("before") else []):
+            check(isinstance(snapshot.get("name"), str) and snapshot["name"].strip())
+            check(isinstance(snapshot.get("code"), str) and "price" in snapshot)
+            for field in ("price", "cost"):
+                amount = snapshot.get(field)
+                check(amount is None or type(amount) in (float, int) and 0 <= amount < 1e10)
         check(isinstance(e["op"], str) and isinstance(e["time"], str))
         datetime.datetime.fromisoformat(e["time"])
         check(type(e["after"]["rev"]) == int and isinstance(e["after"]["code"], str))
@@ -367,10 +648,7 @@ def routes(s):
 
     @app.post("/api/receipt")
     def receipt(b: dict):
-        check(isinstance(b.get("ticket"), str) and len(b["ticket"]) >= 12)
-        h = hashlib.sha256(b["ticket"].encode()).hexdigest()
-        with s.lock:
-            return dict(count=sum(1 for x in s.logs.values() if x.get("receipt") == h))
+        return s.orders_api.receipt(b)
 
     @app.get("/api/staff")
     def staff():
@@ -424,31 +702,11 @@ def routes(s):
         kind = b.get("kind")
         offset = int(b.get("offset", 0))
         check(offset >= 0)
+        from ledger import history as ledger_history
+
+        check(not start or not end or start <= end, "راجع ترتيب التواريخ")
         with s.lock:
-            rows = [
-                x
-                for x in reversed(s.logs.values())
-                if (not start or (x.get("occurredAt") or x["time"])[:10] >= start)
-                and (not end or (x.get("occurredAt") or x["time"])[:10] <= end)
-                and (not kind or kind in (x.get("kind"), x["op"]))
-                and (
-                    not q
-                    or q
-                    in s.norm(
-                        " ".join(
-                            str(y or "")
-                            for y in [
-                                x["after"]["name"],
-                                x["after"]["code"],
-                                x.get("device"),
-                                x.get("invoice"),
-                                x["id"],
-                            ]
-                        )
-                    )
-                )
-            ]
-            return dict(count=len(rows), items=rows[offset : offset + 40])
+            return ledger_history(s, offset, start=start, end=end, q=q, kind=kind)
 
     @app.get("/api/families")
     def candidates(offset: int = 0):

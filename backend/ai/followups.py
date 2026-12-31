@@ -2,6 +2,10 @@
 
 import re
 from dataclasses import dataclass
+from decimal import Decimal
+
+from chat_contract import WORDS
+from contracts import DIGITS
 
 
 @dataclass(frozen=True)
@@ -65,8 +69,76 @@ def stock_totals(quantities: list[int | None]) -> dict[str, int]:
     )
 
 
-def calculation(text: str) -> int | None:
-    m = re.search(
-        r"\bلو (?:الزبون )?(?:خد|اخد|بعت|اشتري) (\d+) (?:بسعر|الواحده ب|الواحد ب) ?(\d+)\b", text
+COUNTS = {**WORDS, "ثلاث": 3, "ست": 6, "سبع": 7, "تمنيه": 8, "تسع": 9}
+
+
+def numbers(text: str) -> list[int]:
+    """Ignore unit nouns next to explicit counts, and years or SKU-sized digits."""
+    found = []
+    for token in text.split():
+        if token.isdecimal() and len(token) < 4:
+            found.append(int(token))
+        elif token.removeprefix("ال") in COUNTS and token != "قطعه":
+            found.append(COUNTS[token.removeprefix("ال")])
+    return found
+
+
+def requested_quantity(text: str) -> int | None:
+    if not re.search(
+        r"\b(?:منه|منها|منهم|يكفي|يكفوا|يكفيني|يكفوني|تكفي|هيكفي|يكفونا)\b", text
+    ) or re.search("بسعر|جنيه|تحت|اقل|سعر", text):
+        return None
+    amounts = numbers(text)
+    return amounts[0] if len(amounts) == 1 else None
+
+
+def priced_quantity(text: str) -> int | None:
+    if not re.search(r"\b(?:بكام|تمن|ثمن|سعر|تكلفه|اجمالي|هيدفع|هيعملوا|يعملوا|حساب)\b", text):
+        return None
+    if re.search(r"\b(?:قارن|فرق|بين|الفرق|ارخص|تحت|اقل|خصم|جنيه)\b", text):
+        return None
+    amounts = numbers(text)
+    return amounts[0] if len(amounts) == 1 and amounts[0] > 0 else None
+
+
+def opposite_side(text: str) -> bool:
+    return bool(
+        re.search(r"\b(?:الناحيه|الجهه|الجانب|الطرف) (?:التانيه?|الثانيه?|المقابله?|العكس)\b", text)
     )
-    return int(m[1]) * int(m[2]) if m else None
+
+
+def available_only(text: str) -> bool:
+    return bool(
+        re.search(
+            r"\b(?:بلاش|ما تجيبليش|متجيبليش|مش عا(?:ي|و)ز|استبعد|ماعدا) (?:اللي )?(?:خلص\w*|نافد|النافد|رصيده صفر|مش موجود)\b",
+            text,
+        )
+    )
+
+
+def split_exclusions(text: str) -> tuple[str, str]:
+    """Separate negative modifiers before identifying positive vehicle and origin slots."""
+    pattern = r"\b(?:سيبك من|بلاش|مش قصدي|مش عايز|مش عاوز|مش محتاج|مش|ماعدا|باستثناء)\s+(?:(?:اللي|بيركب|يركب|علي|بتاع)\s+)*(\w+)"
+    excluded = re.findall(pattern, text)
+    return (re.sub(pattern, " ", text).strip(), " ".join(excluded))
+
+
+def calculation(text: str, raw: str | None = None) -> Decimal | None:
+    """Keep decimal punctuation from the original message, not its lexical tokens."""
+    if "لو" not in text:
+        return None
+    parts = re.split(r"\b(?:بسعر|الواحده ب|الواحد ب)", text, maxsplit=1)
+    if len(parts) != 2:
+        return None
+    quantities = numbers(parts[0])
+    price = re.search(
+        r"\b(?:بسعر|الواحد[هة]? ب)\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?![\d,.])",
+        (raw or text).translate(DIGITS),
+    )
+    if (
+        price
+        and len(quantities) == 1
+        and not re.search(r"\d\s*[.٫,٬]\s*\d.*(?:بسعر|الواحد[هة]? ب)", raw or text)
+    ):
+        return quantities[0] * Decimal(price[1].replace(",", ""))
+    return None

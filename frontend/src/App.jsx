@@ -1,3 +1,5 @@
+import { Supply } from "./components/Supply";
+import { RecoveryKit } from "./components/RecoveryKit";
 import { PartCard } from "./components/PartCard";
 import { api, photo } from "./services/client";
 import { Order } from "./features/Order";
@@ -249,6 +251,11 @@ function App() {
       document.documentElement.style.setProperty("--shop", i.shop.color);
       K(false);
       if (first) {
+        topic.current =
+          sessionStorage.getItem("topic:" + i.draftId) ||
+          i.chats.at(-1)?.thread ||
+          crypto.randomUUID();
+        sessionStorage.setItem("topic:" + i.draftId, topic.current);
         const saved = i.chats.filter((x) => x.thread === topic.current);
         M(saved);
         context.current = saved.at(-1)?.ids || [];
@@ -305,6 +312,8 @@ function App() {
     }
   }, [busy, tab]);
   function go(t, f = {}) {
+    N("");
+    UE(null);
     T(t);
     F(t === 3 ? { mode: "ناقص" } : f);
     D(null);
@@ -330,10 +339,19 @@ function App() {
     S(true);
     try {
       let e = await api("change", { id: x?.id, rev: x?.rev, op, ...data });
-      if (info.role === "manager") UE(e);
+      if (info.role === "manager") UE(op === "مفضلة" ? null : e);
       D(null);
       notify(
-        "تم " + op + " • " + e.after.name + " • الرصيد " + (e.after.qty ?? "؟"),
+        op === "مفضلة"
+          ? e.after.fav
+            ? "اتضاف للمفضلة"
+            : "اتشال من المفضلة"
+          : "تم " +
+              op +
+              " • " +
+              e.after.name +
+              " • الرصيد " +
+              (e.after.qty ?? "؟"),
       );
       context.current = [e.after.id];
       approval.current = null;
@@ -367,7 +385,6 @@ function App() {
       crypto.randomUUID?.() ||
       String(Math.random()),
   );
-  sessionStorage.setItem("malekTopic", topic.current);
   async function ask(text) {
     if (lockSend.current) return;
     if (busy || !text.trim()) return;
@@ -684,7 +701,7 @@ function App() {
         onChange={(e) => update({ q: e.target.value })}
         placeholder="اكتب اسم القطعة أو الكود أو العربية…"
         onKeyDown={(e) => {
-          if (e.key === "Enter") go(1, filters);
+          if (e.key === "Enter" && tab !== 3) go(1, filters);
         }}
       />
       {filters.q && (
@@ -693,7 +710,10 @@ function App() {
         </button>
       )}
 
-      <button className="green" onClick={() => go(1, filters)}>
+      <button
+        className="green"
+        onClick={() => (tab === 3 ? update({ offset: 0 }) : go(1, filters))}
+      >
         بحث
       </button>
     </div>
@@ -882,6 +902,9 @@ function App() {
           {x.fits && "توافق مسجل • " + x.fits}{" "}
           {x.alternatives && "بدائل • " + x.alternatives}
         </p>
+        {info.role === "manager" && !x.archived && (
+          <Supply key={x.id} api={api} item={x} />
+        )}
         {related.length > 0 && (
           <details>
             <summary>أنواع وأكواد مرتبطة ({related.length})</summary>
@@ -1129,7 +1152,10 @@ function App() {
           <div className="heading">
             <h2>طلبية المورد</h2>
 
-            <a href="/api/needs" download="needs.xlsx">
+            <a
+              href={"/api/needs?" + new URLSearchParams(filters)}
+              download="needs.xlsx"
+            >
               تنزيل النواقص Excel
             </a>
           </div>
@@ -1267,6 +1293,7 @@ function App() {
               </h2>
               <div className="flex wrap">
                 <button
+                  hidden={tab === 3}
                   onClick={() => update({ mode: filters.mode ? "" : "مفضلة" })}
                 >
                   <Star />
@@ -1289,17 +1316,23 @@ function App() {
                   "رصيد مجهول",
                   "سعر ناقص",
                   "كود مكرر",
+                  "متاح بلا سعر أو كود",
+                  "كود ناقص",
+                  "كود متشابه",
+                  "منشأ للمراجعة",
+                  "توافق غير موثق",
                 ])}
                 {select("vehicle", "العربية", info.vehicle)}
-                {select("mode", "كل الحالات", [
-                  "متاح",
-                  "ناقص",
-                  "نفد",
-                  "مفضلة",
-                  "مراجعة",
-                  "تصنيف تقديري",
-                  "أرشيف",
-                ])}
+                {tab !== 3 &&
+                  select("mode", "كل الحالات", [
+                    "متاح",
+                    "ناقص",
+                    "نفد",
+                    "مفضلة",
+                    "مراجعة",
+                    "تصنيف تقديري",
+                    "أرشيف",
+                  ])}
                 <input
                   type="number"
                   placeholder="أقصى سعر"
@@ -1402,12 +1435,77 @@ function App() {
             <div className="flex chatHead">
               <Crown />
               <b>المَلِك</b>
+              <select
+                aria-label="المحادثات"
+                style={{ maxWidth: 160 }}
+                value={topic.current}
+                onFocus={() => refresh()}
+                onChange={(e) => {
+                  topic.current = e.target.value;
+                  sessionStorage.setItem(
+                    "topic:" + info.draftId,
+                    topic.current,
+                  );
+                  const saved = info.chats.filter(
+                    (x) => x.thread === topic.current,
+                  );
+                  M(saved);
+                  context.current = saved.at(-1)?.ids || [];
+                  approval.current = null;
+                }}
+                disabled={busy}
+              >
+                <option value="" disabled>
+                  المحادثات
+                </option>
+                {[
+                  ...new Map(
+                    info.chats.map((x) => [x.thread, x.text]),
+                  ).entries(),
+                ]
+                  .reverse()
+                  .map(([id, text]) => (
+                    <option key={id} value={id}>
+                      {text.slice(0, 36)}
+                    </option>
+                  ))}
+              </select>
+              {messages.length > 0 && !mobile && (
+                <button
+                  disabled={busy}
+                  onClick={async () => {
+                    if (!confirm("حذف المحادثة دي من الحساب؟")) return;
+                    try {
+                      await api("chat/delete", {
+                        thread: topic.current,
+                        confirm: true,
+                      });
+                      topic.current = crypto.randomUUID();
+                      sessionStorage.setItem(
+                        "topic:" + info.draftId,
+                        topic.current,
+                      );
+                      M([]);
+                      context.current = [];
+                      approval.current = null;
+                      await refresh();
+                    } catch (e) {
+                      notify(e.message);
+                    }
+                  }}
+                >
+                  حذف
+                </button>
+              )}
               <button
                 onClick={() => {
                   M([]);
                   topic.current =
                     crypto.randomUUID?.() || String(Math.random());
-                  sessionStorage.setItem("malekTopic", topic.current);
+                  sessionStorage.setItem(
+                    "topic:" + info.draftId,
+                    topic.current,
+                  );
                   context.current = [];
                   approval.current = null;
                 }}
@@ -1528,9 +1626,23 @@ function App() {
                         " • مستند " + dateLabel(e.documentDate)}{" "}
                       · الرصيد {e.before?.qty ?? "؟"} ← {e.after.qty ?? "؟"} ·{" "}
                       {money(e.before?.price)} ← {money(e.after.price)}
+                      {e.legacyRefundCost && (
+                        <strong> • راجع تكلفة الشراء بعد المرتجع القديم</strong>
+                      )}
+                      {e.ledgerKind && (
+                        <>
+                          {" "}
+                          · {e.ledgerKind} {e.undoOf ? "عكس" : ""} ·{" "}
+                          {e.settledQty ?? "؟"} × {money(e.unit)} ={" "}
+                          {money(e.lineTotal)} · {e.group || e.sourceGroup}
+                        </>
+                      )}
                     </small>
                   </div>
-                  <button onClick={() => undo(e)}>
+                  <button
+                    hidden={Boolean(e.reversed || e.undoOf)}
+                    onClick={() => undo(e)}
+                  >
                     <Undo2 />
                     تراجع
                   </button>
@@ -1777,7 +1889,7 @@ function App() {
                   تصدير Excel
                 </a>
                 <a hidden={!info.owner} href="/api/backup" download="Malek.gz">
-                  نسخة احتياطية
+                  نسخة محلية غير مشفّرة لنفس التثبيت
                 </a>
               </div>
               <label>
@@ -1797,6 +1909,12 @@ function App() {
                 />
               </label>
             </div>
+            {info.owner && (
+              <RecoveryKit
+                verified={dateLabel(info.lastRecovery)}
+                workspace={info.workspace}
+              />
+            )}
             {info.owner && password}
             {info.locked && (
               <button

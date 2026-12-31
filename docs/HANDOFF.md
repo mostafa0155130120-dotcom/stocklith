@@ -1,4 +1,25 @@
-# Stocklith development checkpoint • dev/shop-boundaries
+# Stocklith • dev/counter-integrity
+
+## 31 December 2026 • ready for independent QA
+
+Base `a395602`. Recovery WIP preserved in `f5ae9bc`. Application checkpoint `b8764fe` includes `53e6df8` for posting integrity, server receipts and returns. See [tests](TESTS.md), [shop guide](SHOP.md) and [distribution](DISTRIBUTION.md). Historical entries below refer to earlier builds. Keep this branch out of customer installations.
+
+- Re-test corrections, attached prepositions, side changes after empty results, tags that resemble models, and ambiguous name/code pairs with new independent examples. Owner-entered vehicle fields and evidence from a title are labelled separately. Missing or conflicting fitment can move a result to review. Keep suggestions out of confirmed counts.
+- A shortage uses the confirmed pool before picking a representative matching the current code and origin. Required variants stand alone. Unknown quantities block recommendations. Review existing data manually.
+- A quote is a reviewed basket. F8 does not commit. A sale writes a scope, line count, immutable group, time and amounts in the existing records transaction. An interrupted response triggers a read-only lookup. The last eligible desktop receipt can be reopened by the same account across sessions. Reversal or supersession invalidates the print view. Historical receipts without a recorded account are never inferred by username. No bulk rewrite or new database schema.
+- Refunds preserve purchase cost and use the original sale unit. Older linked refunds could overwrite cost with that exact unit. That specific footprint remains readable and marked for review in history and Excel. Never rewrite old cost automatically. Exceptional unpriced returns stay unknown. A purchase adjustment belongs to the first posting only. Do not allocate it across filtered SKUs or infer profit.
+- Restore verification checks movement snapshots, revision changes, complete reversal chains, remaining return limits, archive ownership, grouped purchases and adjusted totals. Legacy diagnosis is isolated and read-only. Never replace a live data root. Encrypted recovery and readable sealed backups serve different purposes.
+- On the field device, a manager can fetch an older desktop sale by movement number while connected. The remaining lines survive an offline reload. The server rechecks price, revision and refund limit on sync.
+
+### Next gates
+
+1. Independently repeat the corrupted archives, dropped replies, concurrency, newer-account and two-store scenarios. Review legacy exceptions in isolation. Exercise clean Windows installation, interactive owner recovery, physical device failure, power interruption and an actual schema migration with rollback. Complete licensing, dependency and OS signing review.
+2. Test physical Android and iOS on LAN and hotspot, stale permissions, storage eviction, printers and resource use on weaker hardware. Run new Egyptian holdouts. Camera and OCR remain deferred by request, with prior failures preserved.
+3. Follow [the roadmap](PRODUCT_ROADMAP.md) for persistent quote IDs, wholesale tiers, approved discounts, purchase orders and partial receipts, supplier returns, unit conversions, supplier aliases, shelf counts, credit, warranties and cash closing. Purchase history and pack estimates do not issue orders.
+
+---
+
+## Historical checkpoint • dev/shop-boundaries
 
 ## Independent QA checkpoint (30 December 2026)
 

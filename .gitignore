@@ -73,3 +73,6 @@ test-results/
 *.sha256
 
 dist-*/
+
+*.stocklith
+pending-recovery-*/

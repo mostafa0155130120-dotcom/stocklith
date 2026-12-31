@@ -292,7 +292,93 @@ class Orders:
             lines=changes,
         )
 
-    def commit(self, ticket):
+    @staticmethod
+    def proof(events):
+        """Only committed, unchanged postings can authorize a receipt or reprint."""
+        if not events:
+            return {"count": 0}
+        events = sorted(events, key=lambda e: e["id"])
+        first = events[0]
+        if first.get("receiptSize") != len(events) or any(
+            row.get("reversed")
+            or row.get("undoOf")
+            or row["id"] != first["id"] + i
+            or any(
+                row.get(k) != first.get(k)
+                for k in ("kind", "group", "time", "receipt", "receiptAccount", "receiptSize")
+            )
+            for i, row in enumerate(events)
+        ):
+            return {"count": 0}
+        out = dict(count=len(events), kind=first["kind"], group=first["group"], time=first["time"])
+        if first["kind"] != "بيع":
+            return out
+        lines = []
+        amount = Decimal(0)
+        for row in events:
+            snap = row["after"]
+            n = row["before"]["qty"] - snap["qty"]
+            unit = row.get("unit")
+            if (
+                type(unit) not in (int, float)
+                or not 0 < unit < 1e10
+                or n <= 0
+                or row.get("settledQty") != n
+            ):
+                return {"count": 0}
+            value = Decimal(str(unit)) * n
+            if row.get("lineTotal") != float(value):
+                return {"count": 0}
+            amount += value
+            lines.append(
+                dict(
+                    id=snap["id"],
+                    name=snap["name"],
+                    brand=snap["brand"],
+                    code=snap["code"],
+                    n=n,
+                    unit=unit,
+                )
+            )
+        return dict(out, lines=lines, total=float(amount))
+
+    def receipt(self, b):
+        s = self.s
+        latest = b.get("latest") is True
+        ticket = b.get("ticket")
+        s.require(
+            (latest and ticket is None)
+            or (not latest and isinstance(ticket, str) and 12 <= len(ticket) <= 128),
+            "راجع رقم الإيصال",
+        )
+        account = s.notebook_id()
+        with s.lock:
+            # Never infer a legacy account from a display name or a matching product.
+            if latest:
+                digest = next(
+                    (
+                        row["receipt"]
+                        for row in reversed(s.logs.values())
+                        if row.get("receiptAccount") == account
+                        and row.get("kind") == "بيع"
+                        and row.get("counterSale")
+                        and not row.get("reversed")
+                        and row.get("receipt")
+                    ),
+                    None,
+                )
+            else:
+                digest = hashlib.sha256(ticket.encode()).hexdigest()
+            if not digest:
+                return {"count": 0}
+            events = [
+                row
+                for row in s.logs.values()
+                if row.get("receipt") == digest and row.get("receiptAccount") == account
+            ]
+            return self.proof(events)
+
+    def commit(self, ticket, *, journal=None, counter=False):
         s = self.s
         with s.lock:
             pending = self.pending.get(ticket)
@@ -324,18 +410,32 @@ class Orders:
             first = max(s.logs, default=0) + 1
             with s.db.transaction():
                 for change in batch["lines"]:
-                    e = s.write_change(change, first + len(events))
+                    e = s.write_change(
+                        change, first + len(events), purchase=batch["kind"] == "توريد"
+                    )
                     e.update(
                         documentDate=batch["date"],
                         reason=batch["reason"],
                         saleGroup=batch["saleGroup"],
                         receipt=hashlib.sha256(ticket.encode()).hexdigest(),
+                        receiptAccount=s.notebook_id(),
+                        receiptSize=len(batch["lines"]),
+                        postingVersion=2,
+                        counterSale=bool(counter and batch["kind"] == "بيع" and not journal),
                         group=batch["group"],
                         kind=batch["kind"],
                         invoice=batch["key"],
                         digest=batch["digest"],
                         unit=change.get("unit"),
                     )
+                    if events:
+                        e["time"] = events[0]["time"]
+                    e["occurredAt"] = e["time"]
+                    if journal:
+                        e.update(journal)
+                    if e["unit"] is not None:
+                        e["settledQty"] = change["n"]
+                        e["lineTotal"] = float(Decimal(str(e["unit"])) * change["n"])
                     s.put("log", e)
                     events.append(e)
                 if batch["key"]:
@@ -356,7 +456,15 @@ class Orders:
                 x = e["after"]
                 s.parts[x["id"]] = x
                 s.logs[e["id"]] = e
-            return {"total": batch["total"], "count": len(events), "group": batch["group"]}
+            if batch["kind"] == "بيع":
+                return self.proof(events)
+            return {
+                "total": batch["total"],
+                "count": len(events),
+                "group": batch["group"],
+                "kind": batch["kind"],
+                "time": events[0]["time"],
+            }
 
     def undo(self, group):
         s = self.s
@@ -383,6 +491,10 @@ class Orders:
                     )
                     for j, e in enumerate(rows)
                 ]
+                reversal = secrets.token_hex(12)
+                for undo in events:
+                    undo.update(reversalId=reversal, time=events[0]["time"])
+                    s.put("log", undo)
                 if rows[0]["id"] in s.bills:
                     bill = dict(s.bills[rows[0]["id"]], reversed=True)
                     s.put("bill", bill)

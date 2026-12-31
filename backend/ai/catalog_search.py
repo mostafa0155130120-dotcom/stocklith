@@ -3,6 +3,7 @@
 from collections import defaultdict, Counter
 from contextvars import ContextVar
 import re, time, secrets, threading, math
+from decimal import Decimal
 
 owner = ContextVar("owner", default="desktop")
 thread = ContextVar("thread", default="main")
@@ -54,7 +55,7 @@ aliases = {
     for w in normal(words).split()
     for v in (w, "ال" + w, w + "ه", "ال" + w + "ه")
 }
-aliases.update({"و" + k: v for k, v in list(aliases.items()) if k.startswith("ال")})
+aliases.update({"و" + k: v for k, v in list(aliases.items()) if k.startswith("ال") or len(k) > 2})
 
 
 def origin(x):
@@ -78,10 +79,32 @@ parts = (
     )
     - cars
 )
-cars.update("هايس هايلوكس فيجو يورفان ميكروباص مكروباص".split())
-parts.update("ماستر واير رشاشات اسطوانه".split())
+cars.update("هايس هايلوكس ديمكس فيجو يورفان ميكروباص مكروباص".split())
+parts.update("ماستر واير رشاشات اسطوانه كاتينه خارجي داخلي".split())
+# A vehicle name is lexical evidence, never an assertion about fitment.
+makes = set(
+    "تويوتا نيسان كيا هوندا دايو هيونداي مازدا شيفروليه سوزوكي اسبيرانزا مرسيدس رينو بيجو ايسوزو ميتسوبيشي اوبل سكودا سيات فيات جيلي".split()
+)
+cars.update(
+    "ريو سيراتو لوجان سويفت سانديرو داستر سبورتاج بيكانتو ارمادا سيلفي جولف ميجان سبارك اكسيل اكسنت كابتيفا".split()
+)
+generations = set("بومه شارك كريستاله بطه".split())
+fit_keys = ("car", "variant", "generation", "model", "year", "side", "end")
+search_keys = ("part", *fit_keys, "description")
 dirs = {"يمين": "side", "شمال": "side", "امامي": "end", "خلفي": "end"}
 fix = {
+    "بره": "خارجي",
+    "برا": "خارجي",
+    "خارجيه": "خارجي",
+    "جوه": "داخلي",
+    "جوا": "داخلي",
+    "داخليه": "داخلي",
+    "مرايات": "مرايه",
+    "كاتينا": "كاتينه",
+    "كبالن": "كوبلن",
+    "سيراطو": "سيراتو",
+    "هايلكس": "هايلوكس",
+    "ديماكس": "ديمكس",
     "يميين": "يمين",
     "ايمن": "يمين",
     "الايمن": "يمين",
@@ -125,6 +148,11 @@ fix = {
 
 
 def word(w):
+    for prefix in ("ولل", "وبال", "وال", "لل", "بال", "ل", "و"):
+        if w.startswith(prefix):
+            stem = fix.get(w[len(prefix) :], w[len(prefix) :])
+            if stem in cars or stem in dirs or stem in parts or stem in generations:
+                return stem
     if w.startswith("و") and fix.get(w[1:], w[1:]) in parts:
         w = w[1:]
     if w.startswith("وال") and w[3:] in dirs.keys() | cars | parts:
@@ -164,6 +192,8 @@ class Catalogue:
         self.raw = {}
         self.origins = {}
         self.vehicles = Counter()
+        self.written = {}
+        self.declared = {}
 
     def add(self, x):
         i = x["id"]
@@ -176,7 +206,9 @@ class Catalogue:
             self.canonical[recode(self.raw[i][0])].discard(i)
             self.vehicles.subtract(self.raw[i][1])
         code = ckey(x.get("code"))
-        vehicles = terms(x.get("vehicle"))
+        vehicles = terms(x.get("vehicle")) + [
+            w for w in terms(x.get("model")) if w.isalpha() and len(w) > 2 and w not in generations
+        ]
         name = normal(x["name"])
         full = normal(x["name"] + " " + str(x.get("code") or ""))
         self.full[full].add(i)
@@ -194,12 +226,22 @@ class Catalogue:
                 )
             )
         )
+        self.written[i] = set(terms(x.get("name")))
+        self.declared[i] = set(
+            terms(" ".join(str(x.get(k) or "") for k in ("vehicle", "model", "years", "fits")))
+        )
         for a, b in re.findall(
             r"(?<![\w-])((?:19|20)\d\d)\s*[-–—/]\s*((?:19|20)\d\d)(?![\w-])",
             str(x.get("years") or "") + " " + str(x.get("name") or ""),
         ):
             if 0 <= int(b) - int(a) < 50:
-                doc.update(map(str, range(int(a), int(b) + 1)))
+                target = (
+                    self.declared[i]
+                    if a in self.declared[i] and b in self.declared[i]
+                    else self.written[i]
+                )
+                target.update(map(str, range(int(a), int(b) + 1)))
+                doc.update(target)
         self.docs[i] = doc
         for w in doc:
             self.posts[w].add(i)
@@ -209,6 +251,17 @@ class Catalogue:
     def hascar(self, w):
         return w in cars or self.vehicles[w] > 0 and w not in parts
 
+    def token(self, w):
+        stem = word(w)
+        if self.hascar(stem) or stem in parts or stem in dirs or stem in generations:
+            return stem
+        for prefix in ("ولل", "لل", "وال", "بال", "ل", "ال"):
+            if w.startswith(prefix):
+                candidate = word(w[len(prefix) :])
+                if self.hascar(candidate) or (prefix in ("ولل", "لل") and candidate in self.posts):
+                    return candidate
+        return stem
+
     def parse(self, q):
         ent = {}
         piece = []
@@ -216,17 +269,43 @@ class Catalogue:
             if w in aliases:
                 ent["origin"] = aliases[w]
                 continue
-            w = word(w)
-            if w in dirs:
+            raw = w
+            w = self.token(w)
+            if w in generations:
+                ent["generation"] = w
+            elif w in dirs:
                 ent[dirs[w]] = w
             elif self.hascar(w):
-                ent["car"] = w
+                if ent.get("car") in makes and w not in makes:
+                    ent["variant"] = w
+                elif w in makes and ent.get("car") and ent["car"] not in makes:
+                    ent["variant"] = ent["car"]
+                    ent["car"] = w
+                else:
+                    ent["car"] = w
             elif re.fullmatch("(19|20)[0-9]{2}", w):
                 ent["year"] = w
             elif w in parts:
                 piece.append(w)
             elif re.fullmatch("[a-z]+[0-9]+[a-z0-9]*|[0-9]+[a-z]+", w):
                 ent["model"] = w
+            elif (
+                raw.startswith(("لل", "ولل"))
+                and len(raw) >= 5
+                and raw
+                not in {
+                    "للبيع",
+                    "للعربيه",
+                    "للزبون",
+                    "للمحل",
+                    "للموديل",
+                    "للاتنين",
+                    "للقطعه",
+                    "للنوع",
+                }
+            ):
+                # Unseen attached target. Never silently drop it and broaden the search.
+                ent["variant"] = w if w != raw else raw.split("لل", 1)[1]
         if piece:
             ent["part"] = " ".join(dict.fromkeys(piece))
         return ent
@@ -235,10 +314,35 @@ class Catalogue:
         if ent.get("origin") and self.origins[i] != ent["origin"]:
             return False
         doc = self.docs[i]
-        for k in ("car", "side", "end", "year", "model", "part"):
+        for k in (*fit_keys, "part"):
             if k in ent and not set(ent[k].split()) <= doc:
                 return False
         return True
+
+    def evidence(self, i, ent):
+        """Check explicit vehicle data first; a SKU/brand token cannot prove compatibility."""
+        requested = {ent[k] for k in fit_keys if ent.get(k)}
+        if not requested:
+            return ""
+        fields = self.declared[i]
+        year_fields = {w for w in fields if re.fullmatch("(?:19|20)[0-9]{2}", w)}
+        if ent.get("year") and year_fields and ent["year"] not in year_fields:
+            return None
+        title = self.written[i]
+        if year_fields:
+            title_years = {w for w in title if re.fullmatch("(?:19|20)[0-9]{2}", w)}
+            if title_years and title_years.isdisjoint(year_fields):
+                return None
+        for category in (makes, cars - makes, generations, {"يمين", "شمال"}, {"امامي", "خلفي"}):
+            declared = fields & category
+            named = title & category
+            if declared and named and declared.isdisjoint(named):
+                return None
+            if declared and not (requested & category) <= declared:
+                return None
+        if not requested <= self.written[i] | fields:
+            return None
+        return "حقول العربية" if requested <= fields else "اسم القطعة"
 
 
 catalog = Catalogue()
@@ -274,8 +378,10 @@ def route(s, b: ChatRequest):
         prev = previous.get("filters", {})
     ctx = b.get("context", [])[:12]
     ctx = [i for i in ctx if type(i) == int and i in s.parts and not s.parts[i].get("archived")]
-    if not ctx and b.get("continue"):
-        ctx = previous.get("ids", [])
+    if not ctx and b.get("continue", True):
+        ctx = [
+            i for i in previous.get("ids", []) if i in s.parts and not s.parts[i].get("archived")
+        ]
     a = s.assistant
     norm = normal(msg)
     clean, social = s.assistant_local.conversation.route(norm)
@@ -307,13 +413,142 @@ def route(s, b: ChatRequest):
     if norm in ("موضوع جديد", "نبدا من جديد", "انسي اللي فات"):
         states.pop(key, None)
         return a.record(msg, "تمام، نبدأ من جديد.", op="دردشة")
-    if re.search(r"\b(?:متبعش|ماتبعش|متخصمش|متزودش|بلاش بيع|ما تبيعش|مش عايز ابيع|متعملش)\b", norm):
+    if re.search(
+        r"\b(?:متبعش|ماتبعش|متخصمش|متزودش|بلاش بيع|ما تبيعش|مش عايز ابيع|متعملش|متغيرش|مش هبيع|الغاء العمليه)\b",
+        norm,
+    ):
         return a.record(msg, "تمام، مفيش تعديل.", ids=ctx, op="إلغاء")
     if re.search(r"\b(?:نص|ونص|نصف|ربع)\b", norm) and re.search("بيع|بعت|خصم|زود", norm):
         return a.record(msg, "البيع بعدد قطع صحيح بس. مفيش تغيير.", ids=ctx, op="توضيح")
-    amount = calculation(norm)
+    amount = calculation(norm, msg)
     if amount is not None:
         return a.record(msg, f"الحساب {amount} جنيه، من غير أي تغيير.", ids=ctx, op="حساب")
+    from followups import (
+        requested_quantity,
+        split_exclusions,
+        priced_quantity,
+        opposite_side,
+        available_only,
+        COUNTS,
+    )
+
+    if re.search(r"\b(?:يركب|بيركب|ينفع|متوافق)\b", norm) and re.search(
+        "بدل|ثانيه|تانيه|تاني|بديل|من غير|للاتنين|للاثنين|للعربيتين|للموديلين|لكل|الاتنين", norm
+    ):
+        return a.record(
+            msg,
+            "حدد العربية والموديل والسنة والكود. نتيجة البحث لوحدها مش تأكيد توافق.",
+            op="توضيح",
+            ids=ctx,
+        )
+    if "مش محدد" in norm:
+        return a.record(msg, "حدد العربية والسنة الأول عشان أراجع التوافق.", op="توضيح", ids=ctx)
+    remaining_only = available_only(norm)
+    if not action_words(norm) and opposite_side(norm):
+        if not prev.get("side") or "side" in ent:
+            return a.record(msg, "تقصد يمين ولا شمال؟", ids=ctx, op="توضيح")
+        ent["side"] = "يمين" if prev["side"] == "شمال" else "شمال"
+        clean = ent["side"]
+        social = None
+    negative = ""
+    if not action_words(norm):
+        positive, negative = split_exclusions(clean)
+        if negative:
+            clean = positive
+            ent = catalog.parse(clean)
+            social = None
+        clauses = re.split(r"\s+و(?=\S)", clean)
+        entities = [catalog.parse(c) for c in clauses]
+        if (
+            len(clauses) > 1
+            and all(e.get("part") and e.get("car") for e in entities)
+            and not negative
+        ):
+            if any(
+                len({d[k] for d in (catalog.parse(w) for w in c.split()) if k in d}) > 1
+                for c in clauses
+                for k in ("side", "end", "year", "car", "origin")
+            ):
+                return a.record(msg, "حدد كل عربية واتجاه في طلب لوحده.", op="توضيح")
+            combined = []
+            messages = []
+            for spec in entities:
+                query = " ".join(value for k, value in spec.items() if k != "origin")
+                result = s.search(query, dict(origin=spec.get("origin", "")), limit=6)
+                combined.extend(result["items"])
+                messages.append(f"{query} • {result['count']} تطابق")
+            states.pop(key, None)
+            return a.record(msg, "\n".join(messages), combined, op="بحث")
+    if (
+        not action_words(norm)
+        and not negative
+        and not remaining_only
+        and not re.search(r"\b(?:بعت|خدت|اخدت|خصمت|زودت|نقصت|اشتريت|هيفضل|هيتبقي)\b", norm)
+    ):
+        requested = requested_quantity(norm)
+        pricing = priced_quantity(norm)
+        refers_to_last = (
+            not ent
+            or set(ent) == {"part"}
+            and set(ent["part"].split()) <= set(prev.get("part", "").split())
+            and re.search(r"\b(?:منه|منها|منهم|ده|دي)\b", norm)
+        )
+        query_code = any(
+            recode(w) in catalog.canonical
+            and (
+                w.isascii()
+                and any(c.isalpha() for c in w)
+                or "كود" in norm
+                or len(w) >= 5
+                and w.isdigit()
+            )
+            for w in msg.strip(" ؟?").split()
+        )
+        if refers_to_last and not query_code and (requested is not None or pricing is not None):
+            if len(ctx) != 1:
+                return a.record(msg, "حدد صنف واحد عشان أراجع السعر والرصيد.", ids=ctx, op="توضيح")
+            x = s.parts[ctx[0]]
+            qty = x["qty"]
+            if pricing is not None:
+                price = x["price"]
+                answer = (
+                    "السعر مش مسجل"
+                    if not price
+                    else f"{pricing} × {price} = {Decimal(str(price)) * pricing} جنيه"
+                )
+                if qty is None:
+                    answer += " • الرصيد مش مسجل"
+                elif qty < pricing:
+                    answer += f" • المتاح {qty} بس"
+                return a.record(msg, answer + " • حساب بس، مفيش تغيير.", [x], op="حساب")
+            answer = (
+                "الرصيد مش مسجل"
+                if qty is None
+                else f"المتاح {qty} • المطلوب {requested} • "
+                + ("يكفي" if qty >= requested else "مش كفاية")
+            )
+            return a.record(msg, answer, [x], op="رصيد")
+    if not ent and ctx and not action_words(norm) and not negative:
+        if (
+            len(ctx) == 1
+            and re.search(r"سعره|سعرها|تمنها|تمنه|وريني السعر", norm)
+            and not re.search("زاد|ليه|امبارح|مبارح", norm)
+        ):
+            x = s.parts[ctx[0]]
+            return a.record(
+                msg, x["name"] + " • " + s.assistant_local.money(x["price"]), [x], op="سعر مسجل"
+            )
+        if len(ctx) == 2 and "فرق" in norm and "سعر" in norm:
+            pair = [s.parts[i] for i in ctx]
+            if all(x.get("price") for x in pair):
+                return a.record(
+                    msg,
+                    "فرق السعر "
+                    + s.assistant_local.money(round(abs(pair[0]["price"] - pair[1]["price"]), 2)),
+                    pair,
+                    op="مقارنة",
+                )
+            return a.record(msg, "في سعر مش مسجل.", pair, op="مقارنة")
     if "تصنيف" in norm or "رشاشات" in norm and "فانوس" in norm:
         return a.record(
             msg,
@@ -391,14 +626,15 @@ def route(s, b: ChatRequest):
     modifier = bool(
         prev
         and re.search(
-            r"مش عايز|ماعدا|باستثناء|بدون|من غير|اقل من|تحت |متاح|ارخص|قطعتين|نفس القطعه|هات .*بس",
+            r"مش عايز|مش عاوز|بلاش|ماعدا|باستثناء|بدون|من غير|اقل من|تحت |متاح|ارخص|قطعتين|نفس القطعه|هات .*بس",
             norm,
         )
         and not action_words(norm)
         and not aggregate
-        and (not ent.get("part") or "مش عايز" in norm)
+        and not ent.get("part")
+        and not ent.get("car")
     )
-    if modifier:
+    if (modifier or remaining_only) and prev and not ent:
         clean = ""
         ent = {k: v for k, v in ent.items() if k == "origin"}
         social = None
@@ -442,7 +678,7 @@ def route(s, b: ChatRequest):
     ):
         clean = norm
         social = None
-    if social and not ent:
+    if social and not ent and not action_words(norm) and not negative:
         return a.record(msg, social, op="دردشة", ids=ctx)
     if (
         re.search(r"\b(?:بقولك|استني|لحظه|ثانيه بس|انتظر|اسالك|هسالك|استنا|اتكلم معاك)\b", norm)
@@ -452,51 +688,39 @@ def route(s, b: ChatRequest):
         return a.record(msg, "معاك، خد وقتك.", op="دردشة", ids=ctx)
     hypot = re.search(r"\b(?:لو|فرضنا|افترض) (?:اني )?(بعت|خدت|اخدت|خصمت|نقصت|زودت|اشتريت)", norm)
     slots = [catalog.parse(w) for w in clean.split()]
-    models = {
-        "صني",
-        "كورولا",
-        "ياريس",
-        "سيفيك",
-        "هايس",
-        "هايلوكس",
-        "يورفان",
-        "فيجو",
-        "ميكروباص",
-        "مكروباص",
-    }
-    if any(d.get("car") in models for d in slots) and any(
-        d.get("car") in cars - models for d in slots
-    ):
+    if ent.get("variant") and ent.get("car") in makes:
+        # A make plus its model is not a choice of two vehicles.
         for d in slots:
-            if d.get("car") in models:
-                ent["description"] = d.pop("car")
-            elif "car" in d:
-                ent["car"] = d["car"]
+            if d.get("car") == ent["variant"]:
+                d["variant"] = d.pop("car")
     origins = list(dict.fromkeys(d["origin"] for d in slots if "origin" in d))
     if len(origins) > 1 and not action_words(norm):
         filters = {**(prev if not ent.get("part") else {}), **ent}
-        query = " ".join(
-            filters[k]
-            for k in ("part", "car", "model", "year", "side", "end", "description")
-            if k in filters
-        )
+        query = " ".join(filters[k] for k in search_keys if k in filters)
         if not query:
             return a.record(msg, "حدد اسم القطعة للمقارنة الأول.", op="توضيح")
         with s.lock:
             groups = [s.search(query, dict(origin=o), limit=5) for o in origins[:4]]
         items = [x for group in groups for x in group["items"]]
+        states[key] = dict(
+            at=now,
+            filters={k: v for k, v in filters.items() if k != "origin"},
+            ids=[x["id"] for x in items],
+            intent="مقارنة",
+        )
         return a.record(
             msg,
             " • ".join(o + " " + str(r["count"]) + " تطابق" for o, r in zip(origins, groups)),
             items,
             op="مقارنة",
         )
-    if any(
-        len({d[k] for d in slots if k in d}) > 1 for k in ("car", "side", "end", "origin", "year")
-    ):
-        return a.record(msg, "في أكتر من اختيار. حدد عربية واتجاه ونوع واحد لكل بحث.", op="توضيح")
     action = re.search(r"\b(بيع|بعت|نقص|خصم|زود|جرد|رجع|اشتريت|استلمت|اخصم|خد)\b", norm)
-    if action and not hypot and action[0] in ("بعت", "بيع") and re.search(r"\s+و", norm):
+    if (
+        action
+        and not hypot
+        and action[0] in ("بعت", "بيع")
+        and re.search(r"\s+و(?:\s|\d|واحد|اتنين|تلات|اربع|خمس)", norm)
+    ):
         chunks = re.split(r"\s+و\s*", msg[action.end() :].strip(" ؟?"))
         planned = []
         for chunk in chunks:
@@ -526,30 +750,22 @@ def route(s, b: ChatRequest):
                 op="بيع",
             )
         return a.record(msg, "اكتب العدد وكود كل بند على حدة. مفيش خصم.", op="توضيح")
+    # An alphanumeric SKU is also a possible engine/model token. Resolve explicit
+    # multi-line sales first, then check single-part fitment for contradictory slots.
+    if any(
+        len({d[k] for d in slots if k in d}) > 1
+        for k in ("car", "variant", "generation", "model", "side", "end", "origin", "year")
+    ):
+        return a.record(msg, "في أكتر من اختيار. حدد عربية واتجاه ونوع واحد لكل بحث.", op="توضيح")
     if hypot or action:
         codes = [
             w
             for w in msg.strip(" ؟?").split()
             if (not w.isdecimal() or len(w) >= 5)
             and recode(w) in catalog.canonical
-            and any(c.isdigit() for c in w)
+            and (any(c.isdigit() for c in w) or (w.isascii() and len(recode(w)) >= 3))
         ]
-        numberWords = {
-            "واحد": "1",
-            "واحده": "1",
-            "اتنين": "2",
-            "اثنين": "2",
-            "تلاته": "3",
-            "ثلاثه": "3",
-            "اربعه": "4",
-            "خمسه": "5",
-            "سته": "6",
-            "سبعه": "7",
-            "تمانيه": "8",
-            "تسعه": "9",
-            "عشره": "10",
-        }
-        nums = [numberWords.get(w, w) for w in norm.split()]
+        nums = [str(COUNTS[w]) if w in COUNTS and w not in ("قطعه",) else w for w in norm.split()]
         numbers = [
             w
             for w in nums
@@ -572,6 +788,17 @@ def route(s, b: ChatRequest):
             if len(ctx) != 1:
                 return a.record(
                     msg, "حدد صنف واحد الأول. مفيش تغيير.", results["items"], ids=ctx, op="توضيح"
+                )
+        if len(ctx) == 1:
+            # A stale selection must not override explicit identity in a write or quote.
+            described = catalog.parse(
+                " ".join(w for w in msg.strip(" ؟?").split() if w not in codes)
+            )
+            if not catalog.valid(ctx[0], described) or catalog.evidence(ctx[0], described) is None:
+                return a.record(
+                    msg,
+                    "بيانات الصنف المختار مش مطابقة للطلب. حدد الكود والعربية. مفيش تغيير.",
+                    op="توضيح",
                 )
         if len(numbers) > 1 or ((codes or "year" in ent) and not numbers):
             return a.record(
@@ -621,7 +848,7 @@ def route(s, b: ChatRequest):
     )
     if write and write[0] == "غير" and "من غير" in norm:
         write = None
-    if write or re.search("نواقص|اللي خلص|قربت تخلص", clean):
+    if write or (not remaining_only and re.search("نواقص|اللي خلص|قربت تخلص", clean)):
         if write and write[0] in ("جرد", "جردت", "رجع") and "اخر" not in norm:
             if len(ctx) == 1 and re.search(r"\d+", clean):
                 x = s.parts[ctx[0]]
@@ -655,6 +882,12 @@ def route(s, b: ChatRequest):
                     (norm == normal(w) and not ent and (w.isascii() or any(c.isdigit() for c in w)))
                     or "كود" in norm.split()
                     or (
+                        w.isascii()
+                        and not w.isdecimal()
+                        and len(recode(w)) >= 3
+                        and not ent.get("part")
+                    )
+                    or (
                         not w.isdecimal()
                         and any(c.isdigit() for c in w)
                         and len(w) >= 4
@@ -670,21 +903,43 @@ def route(s, b: ChatRequest):
         ent = {"code": q}
     else:
         leftover = [
-            word(w)
+            catalog.token(w)
             for w in clean.split()
             if w not in filler
             and w not in aliases
             and word(w) not in dirs
-            and not catalog.hascar(word(w))
+            and not catalog.hascar(catalog.token(w))
+            and catalog.token(w) not in generations
             and word(w) not in parts
             and w not in ent.values()
         ]
+        if (
+            prev
+            and ent.get("part")
+            and set(ent["part"].split()) < set(prev.get("part", "").split())
+            and ent.get("origin")
+            and not ent.get("car")
+        ):
+            ent.pop("part")
         follow = bool(prev and not ent.get("part") and (ent or not leftover))
         if follow:
             merged = dict(prev)
             if "car" in ent and ent["car"] != prev.get("car"):
-                for k in ("model", "year", "code", "origin", "description"):
+                for k in (
+                    "model",
+                    "variant",
+                    "generation",
+                    "year",
+                    "code",
+                    "origin",
+                    "description",
+                ):
                     merged.pop(k, None)
+            if any(
+                k in ent and ent[k] != prev.get(k)
+                for k in ("side", "end", "year", "model", "variant", "generation")
+            ):
+                merged.pop("origin", None)
             merged.update(ent)
             ent = merged
         if (
@@ -698,6 +953,15 @@ def route(s, b: ChatRequest):
             return s.inventory_service.route(s, b)
         if not ent.get("part") and not follow and leftover:
             ent["description"] = " ".join(leftover)
+        if (
+            ent.get("part")
+            and prev.get("car")
+            and "car" not in ent
+            and re.search(r"\b(?:قصدي|اقصد|لنفس|نفس العربيه)\b", norm)
+        ):
+            for k in ("car", "variant", "generation", "model", "year"):
+                if k in prev:
+                    ent.setdefault(k, prev[k])
         if norm.startswith("و") and ent.get("part") and prev.get("car") and "car" not in ent:
             ent["car"] = prev["car"]
             if "model" in prev:
@@ -711,20 +975,30 @@ def route(s, b: ChatRequest):
             ]
             if extra:
                 ent["description"] = " ".join([ent.get("description", ""), *extra]).strip()
-        q = ent.get("code") or " ".join(
-            ent[k]
-            for k in ("part", "car", "model", "year", "side", "end", "description")
-            if k in ent
-        )
+        q = ent.get("code") or " ".join(ent[k] for k in search_keys if k in ent)
     keep = bool(
         prev
         and not code
         and (modifier or not catalog.parse(clean).get("part"))
         and ent.get("car") == prev.get("car")
     )
-    limits = constraints(norm, previous.get("limits") if keep else None)
+    if ent.get("origin") != prev.get("origin") and re.search("بكام|سعر", norm):
+        keep = False
+    limits = constraints(norm if not negative else clean, previous.get("limits") if keep else None)
+    if remaining_only:
+        from dataclasses import replace
+
+        limits = replace(limits, available=True)
+    if negative and not remaining_only:
+        from dataclasses import replace
+
+        limits = replace(limits, excluded=negative)
+        if ent.get("origin") and ent["origin"] in {aliases.get(w) for w in negative.split()}:
+            ent.pop("origin", None)
     filters = limits.as_filters()
     filters["origin"] = ent.get("origin", "")
+    if ent.get("variant") and not catalog.hascar(ent["variant"]):
+        filters["include"] = " ".join(filter(None, [limits.include, ent["variant"]]))
     intent = (
         "أرخص"
         if "ارخص" in norm and not limits.below and "ابدا" not in norm
@@ -794,6 +1068,8 @@ def route(s, b: ChatRequest):
         if lines
         else "مفيش تطابق مؤكد مع " + (q or ent.get("origin", "")) + "، راجع العربية أو الكود."
     )
+    if any(x.get("fitmentSource") == "اسم القطعة" for x in items):
+        answer += "\nالعربية أو الموديل من وصف القطعة. راجع التوافق قبل البيع."
     if insufficient:
         answer = f"الصنف موجود، بس مفيش نوع برصيد مسجل يكفي {limits.minimum} قطع."
     return a.record(

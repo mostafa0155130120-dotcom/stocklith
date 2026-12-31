@@ -43,6 +43,7 @@ from classification import norm, groups, classify
 import validation as guard
 import catalog_search as brain
 import catalogue, retrieval, mobile, assistant as assistant_local, inventory as inventory_service
+import supply
 import tempfile, wave
 import offline, asyncio
 from fastapi import WebSocket
@@ -209,9 +210,27 @@ def search(q, filters={}, limit=25, offset=0, scope=None):
     return brain.search(sys.modules[__name__], q, filters, limit, offset, scope)
 
 
+def favorite_path():
+    return home / ("favorites-" + hashlib.sha256(principal.get().encode()).hexdigest() + ".json")
+
+
+def read_favorites():
+    path = favorite_path()
+    if path.exists():
+        return set(json.loads(path.read_text()))
+    # Legacy favourites belong to the original owner only.
+    user = config.get(1)
+    if user and principal.get() == (
+        user.get("uid") or hashlib.sha256(user["salt"].encode()).hexdigest()
+    ):
+        return {x["id"] for x in parts.values() if x.get("fav")}
+    return set()
+
+
 def ranked(q, filters={}, limit=25, offset=0, scope=None):
+    favorites = read_favorites()
     query = norm(q).replace("كلاتش", "دبرياج").replace("كلتش", "دبرياج")
-    shortages = inventory_service.shortages(parts) if filters.get("mode") == "ناقص" else set()
+    shortages = inventory_service.shortage_plan(parts) if filters.get("mode") == "ناقص" else {}
     query = " ".join(
         {
             "الزيت": "زيت",
@@ -272,7 +291,7 @@ def ranked(q, filters={}, limit=25, offset=0, scope=None):
             or mode == "نفد"
             and qty != 0
             or mode == "مفضلة"
-            and not x.get("fav")
+            and i not in favorites
             or mode == "مراجعة"
             and not x.get("review")
             or mode == "تصنيف تقديري"
@@ -360,7 +379,13 @@ def ranked(q, filters={}, limit=25, offset=0, scope=None):
     return dict(
         count=len(rows),
         items=[
-            dict(parts[i], similar=inferred or score < 100, semantic=inferred or i in semantic_ids)
+            dict(
+                parts[i],
+                fav=i in favorites,
+                need=shortages.get(i),
+                similar=inferred or score < 100,
+                semantic=inferred or i in semantic_ids,
+            )
             for score, i in rows[offset : offset + limit]
         ],
     )
@@ -420,6 +445,7 @@ async def auth(req, call):
                 "/api/staff",
                 "/api/shop",
                 "/api/backup",
+                "/api/recovery",
                 "/api/mobile",
                 "/api/pair-status",
                 "/api/activate",
@@ -501,6 +527,9 @@ def info(req: Request):
         draft_id = hashlib.sha256((store.read_text() + ":" + principal.get()).encode()).hexdigest()
         return dict(
             **facets,
+            lastRecovery=(home / "recovery-verified").read_text("ascii")
+            if admin and (home / "recovery-verified").is_file()
+            else None,
             draftId=draft_id,
             draftKey=hmac.new(
                 (home / "db.key").read_bytes(), ("order-draft:" + draft_id).encode(), "sha256"
@@ -516,7 +545,7 @@ def info(req: Request):
             semanticReady=semantic is not None,
             locked=bool(config),
             history=list(logs.values())[-120:][::-1] if admin else [],
-            chats=[x for x in chats.values() if x.get("session") == brain.owner.get()][-25:]
+            chats=[x for x in chats.values() if x.get("account") == notebook_id()][-250:]
             if admin
             else [],
             ai=model_ready(),
@@ -547,6 +576,21 @@ def public_part(x):
 
 @app.post("/api/change")
 def change(b: dict):
+    if b.get("op") == "مفضلة":
+        with lock:
+            x = parts.get(b.get("id"))
+            require(x and not x.get("archived"), "اختار صنف موجود")
+            values = read_favorites() ^ {x["id"]}
+            path = favorite_path()
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(sorted(values)))
+            tmp.replace(path)
+            return dict(
+                op="مفضلة",
+                after=dict(
+                    x if access.get() == "manager" else public_part(x), fav=x["id"] in values
+                ),
+            )
     if access.get() != "manager":
         require(access.get() == "seller" and b.get("op") == "خصم", "العملية دي للمدير")
         b = {k: b[k] for k in ("op", "id", "rev", "n") if k in b}
@@ -566,7 +610,7 @@ def change(b: dict):
         )
 
 
-def write_change(b, event_id=None):
+def write_change(b, event_id=None, *, purchase=False):
     guard.change(sys.modules[__name__], b)
     op = b["op"]
     old = parts.get(b.get("id"))
@@ -622,6 +666,7 @@ def write_change(b, event_id=None):
         x["review"] = "" if x["price"] and x["qty"] != None else "راجع الرصيد أو السعر"
     elif op == "تراجع":
         event = logs[b["event"]]
+        require(not event.get("undoOf"), "الحركة دي تراجع بالفعل")
         if event["after"] != old:
             require(
                 event_id
@@ -659,7 +704,7 @@ def write_change(b, event_id=None):
         x["qty"] += b["n"] * (1 if op == "زيادة" else -1)
         if b.get("price"):
             x["price"] = b["price"]
-    if op == "زيادة" and b.get("unit"):
+    if purchase and op == "زيادة" and b.get("unit"):
         x["cost"] = b["unit"]
     require(
         x["qty"] == None or type(x["qty"]) == int and 0 <= x["qty"] < 1e9,
@@ -678,13 +723,26 @@ def write_change(b, event_id=None):
         op=op,
         before=old,
         after=x,
-        time=datetime.datetime.now().isoformat(" ", timespec="seconds"),
+        time=datetime.datetime.now(guard.cairo).isoformat(timespec="seconds"),
     )
     if op == "تراجع":
         e["undoOf"] = b["event"]
     put("part", x)
     put("log", e)
     return e
+
+
+@app.post("/api/recovery")
+def protected_backup(b: dict):
+    import recovery
+
+    try:
+        data = recovery.export_kit(sys.modules[__name__], b.get("phrase"))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return Response(
+        data, media_type="application/octet-stream", headers={"Cache-Control": "no-store"}
+    )
 
 
 @app.get("/api/backup")
@@ -810,6 +868,27 @@ def related(b: dict):
 assistant = assistant_local.Assistant(sys.modules[__name__])
 
 
+@app.post("/api/chat/delete")
+def delete_conversation(b: dict):
+    topic = str(b.get("thread") or "")
+    require(topic and b.get("confirm") is True, "أكد حذف المحادثة")
+    with lock:
+        ids = [
+            i
+            for i, x in chats.items()
+            if x.get("account") == notebook_id() and x.get("thread") == topic
+        ]
+        require(ids, "مفيش محادثة بالحساب ده")
+        db.execute("DELETE FROM records WHERE kind='chat' AND id=ANY(%s)", (ids,))
+        for i in ids:
+            chats.pop(i)
+        brain.states.pop((brain.owner.get(), topic), None)
+        for token, (_, data) in list(assistant.pending.items()):
+            if data.get("_owner") == (brain.owner.get(), topic):
+                assistant.pending.pop(token, None)
+    return True
+
+
 @app.post("/api/chat")
 def chat(b: dict):
     brain.thread.set(str(b.get("thread") or "main")[:64])
@@ -905,6 +984,7 @@ async def live(ws: WebSocket):
 
 guard.routes(sys.modules[__name__])
 inventory_service.routes(app, sys.modules[__name__])
+supply.register(app, sys.modules[__name__])
 
 
 @app.get("/reader/{asset}")
@@ -927,6 +1007,8 @@ def phone_reader(asset: str):
 
 app.mount("/", StaticFiles(directory="web", html=True))
 if __name__ == "__main__":
+    if (root / "recovery" / "pending").exists():
+        raise SystemExit("Incomplete update. Run the trusted updater first.")
     try:
         if urllib.request.urlopen(url, timeout=0.4).status == 200:
             webbrowser.open(url)
