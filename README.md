@@ -34,7 +34,7 @@ Stocklith gives spare-parts shops one Arabic workspace to import their catalogue
 | 🛒 | **Daily operations:** sales, purchases, linked returns, stock counts, pricing and movement history. |
 | 📱 | **Mobile journal:** paired devices, encrypted offline drafts, queued movements and local-network sync. |
 | 📊 | **Data management:** spreadsheet import/export, quality review, shortage tracking and confirmed alternatives. |
-| 🔐 | **Shop control:** mandatory owner setup, employee roles, isolated installations, session/device revocation and sealed same-install backups. |
+| 🔐 | **Shop control:** mandatory owner setup, employee roles, isolated installations, session/device revocation and sealed backups and owner-controlled encrypted recovery. |
 | 🛠️ | **Distribution:** Windows staging and signed application-file updates with tested file rollback. |
 
 ## Workflow
@@ -93,8 +93,10 @@ See the [developer setup guide](docs/DEVELOPMENT.md) for the complete local runt
 
 ## Release status
 
-**Development preview, not a production release.** The latest development report records 340 catalogue inclusion checks, 205 browser dialogue turns and two isolated test shops. Synthetic invoice evaluation achieved 10/10 fully numeric documents on desktop and 3/10 on a mobile browser simulation. An independent unseen synthetic Arabic JPEG failed full extraction on both platforms. These are not scores on real supplier photos or physical phones; see the test evidence for remaining dialogue and OCR regressions.
+**Development preview for independent review.** Add basket lines with F2, review with F8, print a quotation and confirm a sale. After an interrupted response, look up the committed receipt without repeating the sale. History and Excel use the same filters, original transaction amounts and Cairo dates. [Arabic counter guide](docs/SHOP.md)
 
-Remaining gates include unseen real invoices, independent language understanding and model evaluation, physical Android/iOS pairing and offline OCR, cold recovery from a lost computer, interrupted database migration, and clean Windows installation. Same-install backup seals authenticate archives; they do not encrypt exported data. Shop records, credentials, model weights and signing keys are not committed.
+The [test report](docs/TESTS.md) separates synthetic browser cases, replayed conversations and retrieval ranks. Physical devices, independent language evaluation, clean Windows installation, migration interruption and installer signing remain release gates. Image capture and OCR are deferred in this round. Earlier failures on unseen invoices remain open.
+
+A sealed backup belongs to one installation and is readable. Owners can export a separate encrypted kit for an unopened installation. Keep the recovery phrase separately. Recreate employees and device trust after recovery. [Recovery scope and limits](docs/DISTRIBUTION.md)
 
 [Architecture](docs/ARCHITECTURE.md) · [Shop guide (Arabic)](docs/SHOP.md) · [Test evidence](docs/TESTS.md) · [Distribution](docs/DISTRIBUTION.md) · [Roadmap](docs/PRODUCT_ROADMAP.md) · [Handoff](docs/HANDOFF.md)

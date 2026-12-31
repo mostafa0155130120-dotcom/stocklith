@@ -1,4 +1,20 @@
-# Development branch update test
+# Windows distribution and recovery
+
+### Owner recovery
+
+Use owner settings to export a .stocklith file. Keep it off the computer and store the passphrase separately. Plain .gz files can disclose shop records. Only the original installation can authenticate its sealed backup. Scheduled backups and owner-exported recovery kits serve different purposes.
+
+Compile desktop.cs as the Windows launcher using UTF-8 source encoding and Windows Forms. The new launcher offers first-run recovery when neither data nor opening.gz exists. Start it before server.py or Start.cmd. The application-file updater does not replace an older launcher.
+
+The kit includes the shop profile, shop and owner identities, owner favourites, parts, chats, movement and purchase archives with any embedded document data. It excludes database credentials, logins, device trust, separate inbox files, browser drafts, staff favourites, activation and runtime. Keep the old installation offline. Verify the profile and date, set the new owner password, renew activation as needed, recreate staff and pair again. A disconnected computer cannot check whether the old machine was retired. The recorded verification date refers to restoration.
+
+### Offline inspection and QA
+
+On a separate trusted development stage run `runtime\python\python.exe -X utf8 recovery.py --inspect-backup <copy.gz>` on a copy. The read-only result reports structural status, counts and up to 50 incomplete movement positions. It never authenticates or authorizes an import. Keep incomplete records for manual reconciliation against original documents. Do not synthesize missing prices, movement times or identities.
+
+For a cold recovery test, copy dist and the local runtime to a new recovery-lab- directory with a unique suffix outside Git. Copy tests/integration/recovery_lab.py there and run it with the bundled Python. Set QA_ADMIN for disposable A. It contacts loopback 18644, checks the preview protocol and reopens a separate PostgreSQL directory on 28979. Use a fresh folder every time. The update test below uses 28971. Keep both labs out of distribution packages.
+
+### Program updates
 
 Use the matching trusted update.py and release_files.py together. The signed file list includes the entire built web tree, including the manifest, icon, fonts and notices. Keep each earlier updater with its own archives and recovery directory. Preflight refuses a missing file in the recovery set before the first write. Program rollback leaves the current data directory in place. No database migration or disaster recovery assurance follows from this test.
 

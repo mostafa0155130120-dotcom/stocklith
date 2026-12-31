@@ -1,5 +1,48 @@
 # Test suites
 
+## Counter integrity • 31 December 2026
+
+Application checkpoint `b8764fe` ran in three freshly staged Windows QA roots with independent credentials, data directories and PostgreSQL clusters. A and B were synthetic. Only catalogue parts were loaded from an authorized private snapshot in the third lab. No customer credentials, private fixtures or QA output are distributed. Times below are local wall-clock observations with some suites running concurrently.
+
+| Area | Observed result |
+| --- | --- |
+| Clean checkout | Offline npm install from cache, build, Ruff, formatting, configured strict mypy on 3 modules, ESLint, Prettier, configured TypeScript checks and 15 unit tests passed. npm warned about ESLint 9 support and package lifecycle scripts. |
+| Egyptian dialogue | The prior build reproduced 5/15 on an independent set. The replay passed 15/15 with p50/p95 5/43 ms and 44/44 on the older set at 15.5/32 ms. Both sets are now regression tests. Checks included IDs and expected answer fragments, with no unexpected stock action. Private scripts stay outside Git. |
+| Other language tests | 14 fresh synthetic turns plus a two-SKU proposal, 48 insertion-based turns plus 8 cancelled proposals and 320 generated slots passed. Chrome passed 205 turns against the catalogue API at p50/p95 55/77 ms. Another UI test checked no-hit follow-up, corrections, displayed prices and unchanged revisions. These suites overlap. Only a local Qwen 3.5 4B manifest was available. No head-to-head model result. |
+| Retrieval | 340 inclusion checks on 11,811 original part IDs. A separate 200-query sample with seed 9153201 ranked the expected ID first 185 times, within three 198 times and within ten 200 times. Median/p95 8.6/27.3 ms. All first results had the literal name and code. Ties require identity review. The sample differs from earlier review seeds. |
+| Inventory | Both insertion orders, country plus exact SKU, paging, availability, family thresholds, priority data review and Excel agreement passed. A pooled balance of 7 at minimum 10 proposed 4 units. Unknown quantities suppressed recommendations. |
+| Manual finance | Sales, returns at the original price after repricing, unchanged purchase cost, adjustment on the first purchase line, stale orders, oversell, grouped reversals, replay and independent sync conflicts passed. UTC and Cairo browser clocks at 22:05 UTC produced the same following business date. Workbook IDs, q and type filters, unit snapshots, signed line amounts and net values matched history. Raw deductions stayed outside sales. |
+| Receipt failures | Chrome executed a real server commit then aborted delivery. One sale, server group, timestamp, units and totals survived repricing and a fresh session. A blocked request before transmission stayed uncommitted. Seller/viewer isolation and stale or reversed print protection passed. A separate API check restarted the lab A server and compared the entire proof after a price change. Print content was intercepted in the browser. |
+| Restore | 49 damaged synthetic archives rejected by structural checks. Tests included false partial reversal, missing snapshot fields, forged links, inconsistent totals, orphan purchases, wrong group size and invalid receipt metadata. A partial reversal did not subtract the full sale in the ledger. Four altered HTTP restore previews failed without changing the shop version or last proof. Same-install restore with subsequent purchase passed. |
+| Recovery and updates | The owner settings download, cancellation, incorrect phrase, ciphertext mutation, target identity, existing directory and record equality after PostgreSQL restart were exercised. The Windows launcher compiled. Its two-stage preview pipe ran in a separate lab. Signed update lab used a disposable issuer, rejected an altered payload and damaged rollback code, preserved old and later PostgreSQL rows on rollback and simulated an interrupted update marker. No database schema migration occurred. |
+| Access and offline | Two shops with matching names, staff, SKU and supplier reference, four loopback devices, revocation, role restrictions, foreign backups and journals, per-account favourites, durable chat and recreated employee isolation passed. Chrome offline retained an encrypted basket and older receipt after reload. Two-line sale replay and an older desktop return after repricing used original amounts. |
+| UI | Layout observed 8 full cards at 1366 px, 16 at 1920 and 2 at 390 with no horizontal overflow. F2/F8, repeated SKU, double click, quote, reprint and supplier history tested. A seven-piece shortage at three units per pack proposed three packs. No stock change from the calculation. |
+
+Physical phones, printers, clean offline Windows installation, Authenticode, actual power failure, migration across schemas and weak-device performance remain unverified. Image capture and OCR are deferred. Earlier failures still gate release.
+
+### Reproduce safely
+
+Use the isolated setup below. Keep lab credentials in the process environment only. Start with blank A and B and set SHOP_A and SHOP_B. Set QA_ADMIN to A's test password before the remaining commands.
+
+```powershell
+node tests/e2e/isolation.cjs
+$env:MALEK_QA_URL="http://127.0.0.1:18644"
+foreach ($case in "audit_totals","shortage_filters","blind_fitment","fitment_oracle","field_orders") {
+    python -X utf8 "tests/integration/$case.py"
+    if ($LASTEXITCODE) { throw $case }
+}
+foreach ($case in "receipt","field_orders","counter","supply","business_day","recovery","workspace","shortage","grounding") {
+    node "tests/e2e/$case.cjs"
+    if ($LASTEXITCODE) { throw $case }
+}
+```
+
+For the server restart check use `python -X utf8 tests/integration/receipt_restart.py record <file>` on A after recording a synthetic purchase. Choose an unused .receipt-test filename in that lab's server folder. Restart only A without other transactions and repeat with `verify` in place of `record`. For structural checks, copy `tests/integration/check_postings.py` to a separate staged lab beside validation.py and run its bundled Python. See [distribution](DISTRIBUTION.md) for the separate recovery and update labs.
+
+For catalogue tests select port 18643, its own QA_ADMIN and QA32DIR. Run the catalogue commands below with `python -X utf8 tests/integration/rank_identity.py` and `node tests/e2e/accounts.cjs`. Avoid parallel changes during restore and receipt comparisons.
+
+---
+
 ## Independent Dot review — 30 December 2026
 
 Reviewed application commit `7be343c` from a fresh local checkout. Three disposable installations used separate data roots and ports (A 18644/28664, B 18645/28665, catalogue 18643/28666); the catalogue was seeded from an authorized read-only snapshot of 11,811 parts and 17 movements. No writes were made to the real shop.
