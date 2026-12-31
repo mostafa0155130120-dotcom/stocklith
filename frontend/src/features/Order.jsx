@@ -1,6 +1,10 @@
 import { money, label } from "../services/orderLabels";
 import { saleError } from "../services/validation";
-import { CounterSlip, saleSnapshot } from "../components/CounterSlip";
+import {
+  confirmedSale,
+  CounterSlip,
+  saleSnapshot,
+} from "../components/CounterSlip";
 import { Line } from "../components/OrderLine";
 import { draftDB, dateLabel } from "./Admin";
 import React, { useState, useEffect } from "react";
@@ -156,6 +160,54 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
   }
 
   const [receipt, setReceipt] = useState(null);
+  async function verifyReceipt(group) {
+    try {
+      const proof = await api("receipt", { latest: true });
+      if (proof.group !== group)
+        throw new Error(
+          "الإيصال اتلغى أو فيه بيع أحدث. اعرض آخر إيصال من جديد.",
+        );
+      const confirmed = confirmedSale(proof);
+      setReceipt((current) => (current?.group === group ? confirmed : current));
+      return true;
+    } catch (err) {
+      setReceipt((current) => (current?.group === group ? null : current));
+      E(err.message);
+      return false;
+    }
+  }
+  function lookupReceipt() {
+    setReceipt(null);
+    run(async () => {
+      const ticket = head.saleCheck;
+      const proof = await api(
+        "receipt",
+        ticket ? { ticket } : { latest: true },
+      );
+      if (!proof.count) {
+        if (ticket) H({ ...head, saleCheck: null });
+        throw new Error(
+          ticket
+            ? "ملقيناش إيصال للعملية دي. راجع السجل والكميات قبل أي بيع جديد."
+            : "مفيش إيصال بيع مسجل للحساب ده.",
+        );
+      }
+      const confirmed = confirmedSale(proof);
+      if (ticket) reset(kind);
+      setReceipt(confirmed);
+    });
+  }
+  const lastEvent = info.history?.[0]?.id;
+  const observed = React.useRef(lastEvent);
+  useEffect(() => {
+    const changed = observed.current !== lastEvent;
+    observed.current = lastEvent;
+    if (!receipt) return;
+    const check = () => verifyReceipt(receipt.group);
+    if (changed) check();
+    window.addEventListener("focus", check);
+    return () => window.removeEventListener("focus", check);
+  }, [receipt?.group, lastEvent]);
   const salePending = React.useRef(false);
   const reviewButton = React.useRef(null);
   const [findBill, find] = useState(""),
@@ -178,7 +230,7 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
         reviewButton.current?.click();
         return;
       }
-      if (ev.key === "F2" && !preview && !busy && !archive) {
+      if (ev.key === "F2" && !preview && !busy && !archive && !head.saleCheck) {
         ev.preventDefault();
         R((old) => [...old, empty()]);
         setTimeout(
@@ -192,7 +244,7 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
     }
     window.addEventListener("keydown", add);
     return () => window.removeEventListener("keydown", add);
-  }, [preview, busy, archive, kind]);
+  }, [preview, busy, archive, kind, head.saleCheck]);
   function reset(k) {
     draftDB(dk, null);
     setReceipt(null);
@@ -274,10 +326,14 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
     kind === "بيع" ? rows.filter((r) => r.item).map((r) => r.item.id) : [];
   const repeated = new Set(selected).size !== selected.length;
   const invalidSale =
-    kind === "بيع" && (repeated || rows.some((r) => saleError(r)));
+    kind === "بيع" &&
+    (Boolean(head.saleCheck) || repeated || rows.some((r) => saleError(r)));
 
   function showPreview(prepared) {
-    if (kind === "بيع") prepared.slip = saleSnapshot(rows, prepared);
+    if (kind === "بيع") {
+      setReceipt(null);
+      prepared.slip = saleSnapshot(rows, prepared);
+    }
     V(prepared);
   }
   const unresolved = pages
@@ -335,6 +391,36 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
     }
     run(async () => {
       const payload = { ticket: preview.ticket };
+      if (kind === "بيع") {
+        // Keep an encrypted recovery marker before submitting. Recovery only reads.
+        const pending = { ...head, saleCheck: payload.ticket };
+        await draftDB(
+          dk,
+          { kind, rows, head: pending, pages, failed },
+          info.draftKey,
+        ).catch(() => {
+          throw new Error("تعذّر حفظ مسودة التأكيد. البيع ما اتبعتش.");
+        });
+        let result;
+        try {
+          try {
+            result = await api("commit", payload);
+          } catch (err) {
+            result = await api("receipt", payload);
+            if (!result.count) throw err;
+          }
+          const sale = confirmedSale(result);
+          reset(kind);
+          setReceipt(sale);
+        } catch (err) {
+          V(null);
+          H(pending);
+          throw new Error("راجع حالة البيع قبل ما تعيده. " + err.message);
+        }
+        await refresh();
+        notify("اتسجلت العملية • " + result.count + " بند");
+        return;
+      }
       let result;
       try {
         result = await api("commit", payload);
@@ -343,13 +429,6 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
         if (!result.count) throw err;
       }
       reset(kind);
-      if (kind === "بيع")
-        setReceipt({
-          ...preview.slip,
-          sold: true,
-          time: new Date(),
-          group: result.group,
-        });
       await refresh();
       notify("اتسجلت العملية • " + result.count + " بند");
     }).finally(() => {
@@ -596,10 +675,30 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
       )}
       {kind === "بيع" && !preview && (
         <>
-          {receipt && rows.length === 0 && (
+          {!receipt && (
+            <div className="flex wrap">
+              <button disabled={busy} onClick={lookupReceipt}>
+                {head.saleCheck ? "راجع حالة البيع" : "عرض آخر إيصال بيع"}
+              </button>
+              {head.saleCheck && (
+                <b className="warn">
+                  التأكيد غير محسوم. المراجعة بتفحص السجل من غير إعادة البيع.
+                </b>
+              )}
+            </div>
+          )}
+          {receipt && (
             <div className="panel flex wrap">
-              <strong>آخر بيع • {money(receipt.total)}</strong>
-              <CounterSlip shop={info.shop} slip={receipt} disabled={busy} />
+              <strong>إيصال بيع • {money(receipt.total)}</strong>
+              <small>
+                {dateLabel(receipt.time)} • <bdi>{receipt.group}</bdi>
+              </small>
+              <CounterSlip
+                shop={info.shop}
+                slip={receipt}
+                verify={verifyReceipt}
+                disabled={busy}
+              />
               <button className="plain" onClick={() => setReceipt(null)}>
                 إغلاق الإيصال
               </button>
@@ -632,7 +731,10 @@ export function Order({ api, saveNew, info, refresh, initial, notify }) {
             <img style={{ width: zoom ? "180%" : "100%" }} src={photo} />
           </div>
         )}
-        <div className="stack" inert={kind === "بيع" && busy}>
+        <div
+          className="stack"
+          inert={kind === "بيع" && (busy || Boolean(head.saleCheck))}
+        >
           {preview ? (
             <div className="panel stack">
               <h2>

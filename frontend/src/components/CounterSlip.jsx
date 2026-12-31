@@ -15,6 +15,38 @@ export function saleSnapshot(rows, preview) {
   return { lines, total: preview.total, time: new Date() };
 }
 
+// A reviewed quote is never a receipt. Only server-confirmed ledger lines can be printed as a sale.
+export function confirmedSale(proof) {
+  if (
+    proof.kind !== "بيع" ||
+    !proof.group ||
+    !proof.time ||
+    !proof.count ||
+    !Array.isArray(proof.lines) ||
+    proof.lines.length !== proof.count ||
+    !Number.isFinite(proof.total) ||
+    proof.lines.some(
+      (line) => !Number.isInteger(line.n) || line.n < 1 || !(line.unit > 0),
+    )
+  ) {
+    throw new Error("بيانات الإيصال مش كاملة. راجع السجل قبل أي عملية جديدة.");
+  }
+  return { ...proof, sold: true };
+}
+
+function businessTime(value) {
+  // Leave legacy wall clocks unchanged when their source timezone is unknown.
+  if (typeof value === "string" && !/(Z|[+-]\d\d:\d\d)$/.test(value))
+    return value.replace("T", " ");
+  return (
+    new Date(value).toLocaleString("ar-EG", {
+      timeZone: "Africa/Cairo",
+      dateStyle: "medium",
+      timeStyle: "medium",
+    }) + " • توقيت القاهرة"
+  );
+}
+
 const printStyles = `
 @media print {
  body > :not(.counterPaper) { display:none !important }
@@ -30,10 +62,21 @@ const printStyles = `
  .counterPaper strong {font-size:14pt}
 }
 `;
-export function CounterSlip({ shop, slip, disabled }) {
+export function CounterSlip({ shop, slip, disabled, verify }) {
   const [printing, setPrinting] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const printButton = React.useRef(null);
   const title = slip.sold ? "إيصال بيع" : "عرض سعر";
-  function print() {
+  async function print() {
+    if (slip.sold) {
+      setChecking(true);
+      try {
+        if (!(await verify(slip.group)) || !printButton.current?.isConnected)
+          return;
+      } finally {
+        setChecking(false);
+      }
+    }
     flushSync(() => setPrinting(true));
     try {
       window.print();
@@ -43,7 +86,12 @@ export function CounterSlip({ shop, slip, disabled }) {
   }
   return (
     <>
-      <button type="button" disabled={disabled} onClick={print}>
+      <button
+        ref={printButton}
+        type="button"
+        disabled={disabled || checking}
+        onClick={print}
+      >
         <Printer size={18} />
         طباعة {title}
       </button>
@@ -64,12 +112,15 @@ export function CounterSlip({ shop, slip, disabled }) {
                 {shop.address} <bdi>{shop.phone}</bdi>
               </div>
               <div>
-                {slip.time.toLocaleString("ar-EG", {
-                  timeZone: "Africa/Cairo",
-                  dateStyle: "medium",
-                  timeStyle: "short",
-                })}{" "}
-                • توقيت القاهرة
+                <time
+                  dateTime={
+                    typeof slip.time === "string"
+                      ? slip.time
+                      : slip.time.toISOString()
+                  }
+                >
+                  {businessTime(slip.time)}
+                </time>
               </div>
               {slip.group && (
                 <div>

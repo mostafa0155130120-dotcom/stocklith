@@ -101,6 +101,7 @@ const base = require("./qa-url.cjs");
     const receipt = page.getByRole("button", { name: "طباعة إيصال بيع" });
     await receipt.click();
     await receipt.click();
+    await page.waitForFunction(() => window.printouts.length === 3);
     const [, printed, reprint] = await page.evaluate(() => window.printouts);
     assert.deepEqual(printed, reprint);
     assert(

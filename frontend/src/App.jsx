@@ -1626,6 +1626,9 @@ function App() {
                         " • مستند " + dateLabel(e.documentDate)}{" "}
                       · الرصيد {e.before?.qty ?? "؟"} ← {e.after.qty ?? "؟"} ·{" "}
                       {money(e.before?.price)} ← {money(e.after.price)}
+                      {e.legacyRefundCost && (
+                        <strong> • راجع تكلفة الشراء بعد المرتجع القديم</strong>
+                      )}
                       {e.ledgerKind && (
                         <>
                           {" "}
