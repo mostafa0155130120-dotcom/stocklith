@@ -14,7 +14,7 @@ tag = "AUD-" + uuid.uuid4().hex[:9]
 
 
 def add(code, price):
-    item = dict(name="ترس اختبار " + code, code=code, qty=30, price=price)
+    item = dict(name="ترس اختبار " + code, code=code, qty=30, price=price, cost=0.06)
     return api("change", dict(op="إضافة", item=item))["after"]
 
 
@@ -59,6 +59,7 @@ assert all(datetime.fromisoformat(r["وقت العملية"]).tzinfo for r in ro
 sale_id = audit["items"][0]["id"]
 api("change", dict(op="سعر", id=a["id"], rev=latest(a)["rev"], price=1.5))
 refund = commit("مرتجع", [line(a, 2)], sale=sale_id)
+assert latest(a)["cost"] == 0.06 and latest(a)["price"] == 1.5
 audit, rows = reconcile(q=a["code"])
 assert audit["summary"]["netSales"] == 0.1
 assert rows[0]["سعر الوحدة المثبت"] == 0.1 and rows[0]["البيع المرتبط"] == group

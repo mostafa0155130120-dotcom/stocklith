@@ -164,7 +164,56 @@ def wizard():
     restore_new(bundle, receive(), data["shopId"])
 
 
+def review_backup(path):
+    """Detached diagnostics only. No secret material, database, or write access needed."""
+    with gzip.open(path, "rb") as stream:
+        raw = stream.read(LIMIT + 1)
+    if len(raw) > LIMIT:
+        raise ValueError("Oversize backup")
+    data = json.loads(raw)
+    tables = ("part", "log", "chat", "bill")
+    if not isinstance(data, dict) or not all(isinstance(data.get(k), list) for k in tables):
+        raise ValueError("Missing tables")
+    report = dict(counts={k: len(data[k]) for k in tables}, trusted=False, restoreAllowed=False)
+    invalid = []
+    for i, row in enumerate(data["log"], start=1):
+        if not isinstance(row, dict):
+            invalid.append(i)
+            continue
+        for x in (row.get("after"), row.get("before") or row.get("after")):
+            if not isinstance(x, dict) or not {
+                "id",
+                "rev",
+                "qty",
+                "name",
+                "code",
+                "price",
+            }.issubset(x):
+                invalid.append(i)
+                break
+    report["incompleteMovementRows"] = invalid[:50]
+    report["incompleteMovementCount"] = len(invalid)
+    try:
+        guard.verify(data)
+    except Exception:
+        report["status"] = "needs-isolated-review"
+    else:
+        report["status"] = "structure-verified"
+    return report
+
+
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--inspect-backup":
+        try:
+            report = review_backup(Path(sys.argv[2]))
+        except Exception:
+            raise SystemExit(
+                "Unreadable or incomplete file. Keep it isolated for review."
+            ) from None
+        print(json.dumps(report))
+        if report["status"] != "structure-verified":
+            raise SystemExit(2)
+        return
     if len(sys.argv) != 2:
         raise SystemExit("Pass one encrypted Stocklith kit path")
     path = Path(sys.argv[1])

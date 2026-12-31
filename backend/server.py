@@ -610,7 +610,7 @@ def change(b: dict):
         )
 
 
-def write_change(b, event_id=None):
+def write_change(b, event_id=None, *, purchase=False):
     guard.change(sys.modules[__name__], b)
     op = b["op"]
     old = parts.get(b.get("id"))
@@ -704,7 +704,7 @@ def write_change(b, event_id=None):
         x["qty"] += b["n"] * (1 if op == "زيادة" else -1)
         if b.get("price"):
             x["price"] = b["price"]
-    if op == "زيادة" and b.get("unit"):
+    if purchase and op == "زيادة" and b.get("unit"):
         x["cost"] = b["unit"]
     require(
         x["qty"] == None or type(x["qty"]) == int and 0 <= x["qty"] < 1e9,

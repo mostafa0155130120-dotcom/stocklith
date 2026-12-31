@@ -156,7 +156,8 @@ def register_invoice_routes(app: FastAPI, shop) -> None:
 
     @app.post("/api/commit")
     def commit_order(b: dict):
-        return orders_api.commit(b["ticket"])
+        require(isinstance(b.get("ticket"), str), "راجع رقم العملية")
+        return orders_api.commit(b["ticket"], counter=True)
 
     @app.post("/api/revert")
     def revert_order(b: dict):

@@ -43,7 +43,15 @@ def deny(error, function, *args):
 from fastapi import HTTPException
 
 sample = dict(
-    id=1, unit=1.25, before=dict(id=7, qty=5), after=dict(id=7, qty=3), settledQty=2, lineTotal=2.5
+    id=1,
+    op="خصم",
+    kind="بيع",
+    group="test",
+    unit=1.25,
+    before=dict(id=7, qty=5, price=1.25, rev=1),
+    after=dict(id=7, qty=3, price=1.25, rev=2),
+    settledQty=2,
+    lineTotal=2.5,
 )
 recovery.guard.verify_postings([sample])
 for patch in (

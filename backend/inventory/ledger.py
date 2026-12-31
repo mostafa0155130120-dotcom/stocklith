@@ -36,6 +36,21 @@ def financial(event, original, bill):
     after = original["after"].get("qty")
     qty = abs(after - before) if type(before) is int and type(after) is int else None
     amount = None
+    if event is not original:
+        import validation as guard
+
+        if not guard.valid_reversal(event, original):
+            return dict(
+                ledgerKind=kind,
+                sourceGroup=original.get("group"),
+                settledQty=None,
+                unit=None,
+                lineTotal=None,
+                adjustment=None,
+                netSales=None,
+                netPurchases=None,
+                requiresReview=True,
+            )
     sign = -1 if event is not original else 1
     if qty and type(unit) in (int, float) and 0 < unit < 10**10:
         amount = Decimal(str(unit)) * qty * sign
@@ -45,6 +60,9 @@ def financial(event, original, bill):
         adjustment = Decimal(str(bill.get("adjustment") or 0)) * sign
     return dict(
         ledgerKind=kind,
+        legacyRefundCost=kind == "مرتجع"
+        and not original.get("postingVersion")
+        and original["before"].get("cost") != original["after"].get("cost"),
         sourceGroup=original.get("group"),
         settledQty=qty,
         unit=unit,
@@ -145,11 +163,20 @@ def report(shop, **filters):
         "نوع السجل المالي",
         "مرجع المورد",
         "تحذير توقيت",
+        "مراجعة التكلفة",
     ]
     for e in entries(shop, **filters):
         old = e.get("before") or {}
         x = e["after"]
-        state = "عكس" if e.get("undoOf") else "تم عكسها" if e.get("reversed") else "مسجلة"
+        state = (
+            "مراجعة"
+            if e.get("requiresReview")
+            else "عكس"
+            if e.get("undoOf")
+            else "تم عكسها"
+            if e.get("reversed")
+            else "مسجلة"
+        )
         yield [
             e.get("occurredAt"),
             e.get("syncedAt"),
@@ -157,12 +184,12 @@ def report(shop, **filters):
             e["time"],
             e.get("device"),
             e.get("kind") or e["op"],
-            x["name"],
-            x["code"],
+            x.get("name"),
+            x.get("code"),
             old.get("qty"),
-            x["qty"],
+            x.get("qty"),
             old.get("price"),
-            x["price"],
+            x.get("price"),
             old.get("cost"),
             x.get("cost"),
             e["id"],
@@ -184,4 +211,5 @@ def report(shop, **filters):
             e.get("ledgerKind"),
             e.get("invoice"),
             "راجع الساعة" if e.get("clockWarning") else None,
+            "راجع تكلفة الشراء بعد المرتجع القديم" if e.get("legacyRefundCost") else None,
         ]
