@@ -120,6 +120,11 @@ vocabulary = set()
 
 def index(x):
     x.pop("suggestedCategory", None)
+    if x.get("cat") == "غير مصنف":
+        proposal = {"name": x["name"]}
+        classify(proposal)
+        if proposal["cat"] != "غير مصنف":
+            x["suggestedCategory"] = proposal["cat"] + " • " + proposal["sub"]
     if x.get("cat") == "الإضاءة" and re.search(r"فواني\s+(?:ال)?رشاش", norm(x["name"])):
         x["suggestedCategory"] = "الموتور • رشاشات"
     vocabulary.update(norm(str(x.get("name", "")) + " " + str(x.get("alias", ""))).split())

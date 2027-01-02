@@ -62,6 +62,15 @@ def classify(x):
     if re.search(r"فواني\s+(?:ال)?رشاش", title):
         x.update(cat="الموتور", sub="رشاشات")
         return
+    if re.search(r"\b(?:دبرياج|كلاتش)\b", title) and "ماستر" in title:
+        x.update(cat="الدبرياج", sub="ماستر دبرياج")
+        return
+    if re.search(r"\b[تث]رموستات\b", title):
+        x.update(cat="التبريد", sub="ترموستات")
+        return
+    if re.fullmatch(r"(?:ال)?ماستر", title):
+        x.update(cat="غير مصنف", sub="أخرى")
+        return
     hits = [(m.start(), i, g, w) for i, (g, w, r) in enumerate(rules) if (m := r.search(title))]
     _, _, cat, sub = min(hits, default=(0, 0, "غير مصنف", "أخرى"))
     x.update(cat=cat, sub=sub)

@@ -78,7 +78,7 @@ def numbers(text: str) -> list[int]:
     for token in text.split():
         if token.isdecimal() and len(token) < 4:
             found.append(int(token))
-        elif token.removeprefix("ال") in COUNTS and token != "قطعه":
+        elif token.removeprefix("ال") in COUNTS and token.removeprefix("ال") != "قطعه":
             found.append(COUNTS[token.removeprefix("ال")])
     return found
 
@@ -93,7 +93,10 @@ def requested_quantity(text: str) -> int | None:
 
 
 def priced_quantity(text: str) -> int | None:
-    if not re.search(r"\b(?:بكام|تمن|ثمن|سعر|تكلفه|اجمالي|هيدفع|هيعملوا|يعملوا|حساب)\b", text):
+    if not re.search(
+        r"\b(?:بكام|بكم|(?:ال)?(?:تمن|ثمن|سعر|تكلفه|اجمالي|حساب)(?:هم|ه|ها)?|ه?يتكلفوا?|هيدفع|هيعملوا|يعملوا)\b",
+        text,
+    ):
         return None
     if re.search(r"\b(?:قارن|فرق|بين|الفرق|ارخص|تحت|اقل|خصم|جنيه)\b", text):
         return None
@@ -108,9 +111,11 @@ def opposite_side(text: str) -> bool:
 
 
 def available_only(text: str) -> bool:
+    if re.search(r"\b(?:الموجود|المتاح) (?:بس|فقط)\b", text):
+        return True
     return bool(
         re.search(
-            r"\b(?:بلاش|ما تجيبليش|متجيبليش|مش عا(?:ي|و)ز|استبعد|ماعدا) (?:اللي )?(?:خلص\w*|نافد|النافد|رصيده صفر|مش موجود)\b",
+            r"\b(?:بلاش|شيل|سيب|من غير|ما ?تجيبليش|متجيبليش|مش عا(?:ي|و)ز|استبعد|ماعدا) (?:اللي )?(?:خلص\w*|نفد|نافد|النافد|رصيده صفر|مش موجود)\b",
             text,
         )
     )

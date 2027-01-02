@@ -316,7 +316,8 @@ def stage(s, mode, raw, maps=None):
     items = []
     errors = []
     meta = []
-    seen = set()
+    seen = {}
+    blocked_sources = set()
     dupes = 0
     try:
         existing = defaultdict(list)
@@ -404,10 +405,22 @@ def stage(s, mode, raw, maps=None):
                     continue
                 key = item["code"].casefold() or identity(item)
                 if key in seen:
-                    dupes += 1
-                    errors.append(src + " • تكرار")
+                    first, original = seen[key]
+                    if original == item:
+                        dupes += 1
+                        errors.append(src + " • تكرار مطابق لـ " + first)
+                    else:
+                        blocked_sources.add(first)
+                        diff = "، ".join(
+                            f"{k}: {original[k]} / {item[k]}"
+                            for k in item
+                            if original[k] != item[k]
+                        )
+                        errors.append(
+                            f"{first} ↔ {src} • تعارض {item['code']} • {diff} • تم استبعاد الصنف للمراجعة"
+                        )
                     continue
-                seen.add(key)
+                seen[key] = (src, dict(item))
                 matches = existing[key]
                 if matches:
                     if (
@@ -447,6 +460,7 @@ def stage(s, mode, raw, maps=None):
         raise
     except Exception as e:
         raise HTTPException(400, "تعذرت قراءة الأعمدة أو الملف")
+    items = [x for x in items if x["source"] not in blocked_sources]
     s.pending[token] = (now, s.version(), mode, items, raw, s.brain.owner.get())
     return dict(
         token=token,

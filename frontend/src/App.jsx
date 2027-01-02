@@ -143,7 +143,8 @@ function App() {
       clearInterval(timer);
     };
   }, [link, info?.owner, locked]);
-  const bottom = useRef(),
+  const followChat = useRef(true),
+    bottom = useRef(),
     timer = useRef(),
     context = useRef([]),
     seq = useRef(0);
@@ -301,8 +302,11 @@ function App() {
     if (tab === 2) {
       const box = document.querySelector(".chat .scroll");
       if (!box) return;
-      if (busy) box.scrollTop = box.scrollHeight;
-      else if (
+      if (busy) {
+        followChat.current = true;
+        box.scrollTop = box.scrollHeight;
+      } else if (
+        followChat.current &&
         messages.at(-1)?.answer &&
         box.lastElementChild?.previousElementSibling
       )
@@ -416,6 +420,8 @@ function App() {
   }
 
   function choose(x, m) {
+    context.current = [x.id];
+    approval.current = null;
     if (m.op === "اسم") {
       open(x);
       return;
@@ -979,6 +985,7 @@ function App() {
               <button
                 onClick={() => {
                   context.current = [x.id];
+                  approval.current = null;
                   go(2);
                   L("");
                 }}
@@ -1513,7 +1520,14 @@ function App() {
                 محادثة جديدة
               </button>
             </div>
-            <div className="scroll">
+            <div
+              className="scroll"
+              onScroll={({ currentTarget: box }) => {
+                if (busy)
+                  followChat.current =
+                    box.scrollHeight - box.clientHeight - box.scrollTop < 32;
+              }}
+            >
               {!messages.length && (
                 <>
                   <h2>اسألني عن أي قطعة</h2>

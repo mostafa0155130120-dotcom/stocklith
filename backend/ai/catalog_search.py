@@ -148,6 +148,9 @@ fix = {
 
 
 def word(w):
+    for direction in ("امامي", "خلفي"):
+        if re.fullmatch(r"و?(?:ال)?" + direction + "ه?", w):
+            return direction
     for prefix in ("ولل", "وبال", "وال", "لل", "بال", "ل", "و"):
         if w.startswith(prefix):
             stem = fix.get(w[len(prefix) :], w[len(prefix) :])
@@ -444,7 +447,26 @@ def route(s, b: ChatRequest):
     if "مش محدد" in norm:
         return a.record(msg, "حدد العربية والسنة الأول عشان أراجع التوافق.", op="توضيح", ids=ctx)
     remaining_only = available_only(norm)
+    if (
+        remaining_only
+        and ctx
+        and not ent
+        and not action_words(norm)
+        and not re.search(r"[a-z0-9#]", norm)
+    ):
+        available = [s.parts[i] for i in ctx if (s.parts[i].get("qty") or 0) > 0]
+        return a.record(
+            msg,
+            "\n".join(
+                x["name"] + " • " + s.assistant_local.money(x.get("price")) for x in available
+            )
+            or "مفيش متاح مؤكد بين الاختيارات دي.",
+            available,
+            op="بحث",
+        )
     if not action_words(norm) and opposite_side(norm):
+        if not prev.get("side") and len(ctx) == 1:
+            prev = {**catalog.parse(s.parts[ctx[0]]["name"]), **prev}
         if not prev.get("side") or "side" in ent:
             return a.record(msg, "تقصد يمين ولا شمال؟", ids=ctx, op="توضيح")
         ent["side"] = "يمين" if prev["side"] == "شمال" else "شمال"
@@ -528,10 +550,10 @@ def route(s, b: ChatRequest):
                 + ("يكفي" if qty >= requested else "مش كفاية")
             )
             return a.record(msg, answer, [x], op="رصيد")
-    if not ent and ctx and not action_words(norm) and not negative:
+    if not ent and ctx and not action_words(norm) and not negative and not remaining_only:
         if (
             len(ctx) == 1
-            and re.search(r"سعره|سعرها|تمنها|تمنه|وريني السعر", norm)
+            and re.search(r"سعره|سعرها|تمنها|تمنه|وريني السعر|^(?:بكام|بكم|السعر)$", norm)
             and not re.search("زاد|ليه|امبارح|مبارح", norm)
         ):
             x = s.parts[ctx[0]]
