@@ -26,10 +26,13 @@ jobs:
       - name: Prepare isolated dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y postgresql-16 postgresql-client-16 tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng
+          sudo apt-get install -y postgresql-16 postgresql-client-16 tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng fonts-noto-core libfribidi0
           echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
           echo "CHROME=$(command -v google-chrome)" >> "$GITHUB_ENV"
           python -m pip install -r tests/cloud/requirements.txt -r requirements-dev.txt
+          test -f /usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf
+          tesseract --list-langs | grep -Fx ara
+          python -c 'from PIL import features; assert features.check("raqm")'
           npm ci --force --ignore-scripts --no-audit
           npm run build:cloud
       - name: Check web and counter

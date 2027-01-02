@@ -1,5 +1,28 @@
 # Stocklith • feat/counter-authority
 
+## 2 January 2027, Cairo · validation of the isolated pilot
+
+Branch feat/counter-authority, [draft PR 4](https://github.com/mostafa0155130120-dotcom/stocklith/pull/4). Started on 7c2e83e. Application 9cb5c1d, tests and workflow f709d30. Lab deployment dpl_Ebpuv9eTzJB3FQiEQb54L1SxkyVK on [the private invite lab](https://stocklith-lab-53612.vercel.app). HTML, bundled JS and CSS matched the tested local assets byte for byte. Ready returned 200, anonymous account lookup 401. No API credentials or customer records in the build. Hosted OCR is unavailable, upload limit 4 MB, inference disabled. Preserve the invite-only setting and a separate restricted database role.
+
+| Scope | Status | Evidence |
+| --- | --- | --- |
+| Linked web requests | موجودة ومختبرة في المعمل | Mobile-width browser submitted a request, reloaded, cancelled. SQL-backed API held inventory until counter acknowledgement. |
+| Last item | موجودة ومختبرة في المعمل | HTTPS, T1, 1 → 0, one receipt for EGP 125.50, remote request rejected, no pending requests. |
+| Stock day | موجودة ومختبرة في المعمل | Second shop T1, 10 + 4 − 3 + 1 = 12. Refund EGP 125.50 after repricing to 175. One subsequent sale after dropped response and ten retries, 11 units remaining and EGP 426 net. |
+| Web isolation | موجودة ومختبرة في المعمل | Both owners logged back in over HTTPS. Same employee name in both shops, denial without shop ID and for the other shop, no seller cost/export or owner requests. Both sessions lost access after revocation. |
+| Hardware and recovery | تحتاج تحققًا | Two independent Linux stages, ephemeral records and simulated Windows entitlement. Recovery and cloud restore passed locally. No hardware, real printer, Windows installer, or long-term offline trial. |
+| Staff permissions | موجودة جزئيًا | Scoped identity and role checks available. Individual permission sets, offline provisioning and change history remain open. |
+| Model evaluation | موجودة جزئيًا | The default deterministic path works without external keys. Free Gemini project unavailable behind Google sign-in. No automatic external routing. |
+| Full release | غير جاهزة | 1/5/10-user load, recovery generations, staff enrollment, per-action access, old-install upgrade, historic journal matching and the remaining roadmap gates require work. |
+
+Repeat on Linux with the commands in HYBRID.md. Latest local results 19 desktop and 31 hybrid tests, 2 dependency warnings, browser, offline OCR, recovery and restored database all passed. Warm exact-code p95 at 12k/50k was 79.73/127.14 ms on this run. These values are sequential local API measurements. Enrollment duration, remote latency and concurrent throughput are separate gates.
+
+[Windows](https://github.com/mostafa0155130120-dotcom/stocklith/actions/runs/53345946731) passed. The [initial hosted Linux run](https://github.com/mostafa0155130120-dotcom/stocklith/actions/runs/53345946788) passed 30, skipped one Arabic OCR fixture. This batch installs Noto Arabic and checks language and shaping support before testing. Verify the actual counts on the new run. Nothing in the desktop build or cloud runtime changed in this follow-up.
+
+On Ollama 0.40.26, repeat the 12 synthetic label smoke cases with python -m scripts.benchmark_categories. Four groups of three per model, using the actual JSON path. The first run using the same cases and STOCK_MODEL with no task override matched 8/12 by rules. Qwen3.5 2B alone matched 1/12 with three missing after 12 seconds, 4B alone matched 5/12 with no missing. Retaining every rule match then using the model outputs for the four unresolved inputs gives 9/12 and 11/12 respectively. This is a replay on batches of all rows, not evidence of deployed routing accuracy. Do not promote either on these figures. Independent labeled acceptance and repeatability still required.
+
+Next safe slice is to enforce individual operation grants on web submission and counter claim, with revocation between those steps. Keep real enrollment disabled. For a manual trial use a fresh synthetic shop only, load a dummy SKU before linking and never use the same pair on two machines. Stop the lab worker and suspend writes on any mismatch. Preserve pending commands and both journals before any restore. No offline customer upgrade or rollback is required.
+
 ## 2 January 2027, Cairo · batch 5 · verification workflow
 
 From 9cb5c1d on feat/counter-authority. .github/workflows/hybrid-lab.yml targets PRs to feat/hybrid-workspace and manual runs. Preserves the existing Windows job. No deployment or external database credentials. Disposable Ubuntu 24.04 PostgreSQL 16, Chromium, both Tesseract language packs and the extended hybrid suite. YAML parsed locally. Hosted result pending. Revert the workflow alone to remove this job. No data migration.
