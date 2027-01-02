@@ -1,0 +1,207 @@
+"""Read-only catalogue tools, local inference and Cairo reporting."""
+
+import re, shutil, subprocess, io
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+from uuid import UUID
+from fastapi import Request, HTTPException
+from rapidfuzz import fuzz
+from psycopg.types.json import Jsonb
+from backend.inventory.classification import norm
+from .store import permit, branch, one
+from .domain import Chat, require
+from PIL import Image
+
+from .models import local_query
+
+
+def routes(api, user):
+    @api.get("/v1/summary")
+    def overview(r: Request, b: UUID):
+        with user(r) as (c, u):
+            permit(u, "manager", "owner")
+            branch(c, b)
+            rows = c.execute(
+                "select p.id,p.name,p.price,a.qty from products p join balances a on (a.shop,a.product)=(p.shop,p.id) where a.branch=%s",
+                (b,),
+            ).fetchall()
+            now = datetime.now(ZoneInfo("Africa/Cairo")).date()
+            days = {str(now - timedelta(days=i)): 0 for i in range(6, -1, -1)}
+            sold = {}
+            recent = set()
+            suppliers = {}
+            sales = margin = 0
+            missing = False
+            for e in c.execute(
+                "select kind,payload,posted at time zone 'Africa/Cairo' as at from events where payload->>'branch'=%s and kind in ('sale','purchase','return')",
+                (str(b),),
+            ):
+                p = e["payload"]
+                age = (now - e["at"].date()).days
+                if e["kind"] == "purchase":
+                    suppliers[p["supplier"]] = suppliers.get(p["supplier"], 0) + p["total"]
+                    continue
+                sign = 1 if e["kind"] == "sale" else -1
+                if not age:
+                    sales += sign * p["total"]
+                if sign == 1 and age < 7:
+                    days[str(e["at"].date())] += p["total"]
+                for line in p["lines"]:
+                    pid = line["product"]
+                    if age < 90 and sign == 1:
+                        recent.add(pid)
+                    if age < 28:
+                        sold[pid] = sold.get(pid, 0) + sign * line["qty"]
+                    if not age:
+                        if line["cost"] is None:
+                            missing = True
+                        else:
+                            margin += sign * (line["price"] - line["cost"]) * line["qty"]
+            reorder = []
+            for x in rows:
+                if x["qty"] is not None:
+                    need = (sold.get(str(x["id"]), 0) + 3) // 4 - x["qty"]
+                    if need > 0:
+                        reorder.append(dict(id=x["id"], name=x["name"], need=need))
+            return dict(
+                count=len(rows),
+                unknown=sum(x["qty"] is None for x in rows),
+                empty=sum(x["qty"] == 0 for x in rows),
+                unpriced=sum(not x["price"] for x in rows),
+                inactive=sum(str(x["id"]) not in recent and bool(x["qty"]) for x in rows),
+                sales=sales,
+                margin=margin,
+                missing=missing,
+                days=[dict(day=k, sales=v) for k, v in days.items()],
+                reorder=sorted(reorder, key=lambda x: -x["need"])[:20],
+                suppliers=[dict(name=k, total=v) for k, v in suppliers.items()],
+            )
+
+    @api.post("/v1/ask")
+    def ask(r: Request, x: Chat):
+        with user(r) as (c, u):
+            branch(c, x.branch)
+            msg = norm(x.text)
+            if re.search(r"\b(بيع|زود|اخصم|احذف|عدل|اشتري|خصم|رجع|sell|delete)\b", msg):
+                return dict(answer="للتنفيذ افتح الصنف وراجع الحركة قبل التأكيد. لم يتغير المخزون.")
+            prev = one(
+                c,
+                "select ids from memory where actor=%s and thread=%s and updated>now()-interval '30 minutes'",
+                u["id"],
+                x.thread,
+            )
+            last = (prev or {}).get("ids", {})
+            ids = last.get("items", []) if last.get("branch") == str(x.branch) else []
+            words = {
+                "اتنين": 2,
+                "تلاته": 3,
+                "ثلاثه": 3,
+                "اربعه": 4,
+                "خمسه": 5,
+                "سته": 6,
+                "سبعه": 7,
+                "تمانيه": 8,
+                "تسعه": 9,
+                "عشره": 10,
+            }
+            count = [
+                words.get(w, int(w) if w.isdecimal() and len(w) < 4 else None) for w in msg.split()
+            ]
+            count = [v for v in count if v]
+            price = bool(re.search("بكام|بكم|تكلف|سعر|اجمالي|تمن|حساب|price|total", msg))
+            available = bool(
+                re.search("المتاح|الموجود بس|شيل اللي مش موجود|سيب اللي خلص|available", msg)
+            )
+            stop = "هل عندك عندنا فيه في من اللي عايز محتاج بكام بكم سعر تمن سعره تمنه المتاح المتوفر هو هي ده دول منه منها من نفس القطعه لو اخدت الاجمالي هيتكلفوا كام شيل مش موجود سيب خلص خلصان بس الموجود كود القطع price of the total available stock".split()
+            tokens = [
+                w
+                for w in msg.split()
+                if w not in stop and w not in words and not (price and w.isdigit() and len(w) < 4)
+            ]
+            q = " ".join(tokens)
+            if not q and not ids and not x.selected:
+                q = norm(local_query(x.text))
+            rows = c.execute(
+                """select p.id,p.name,p.code,p.price,p.brand,p.attrs->>'alias' as alias,b.qty from products p join balances b on (b.shop,b.product)=(p.shop,p.id) where b.branch=%s""",
+                (x.branch,),
+            ).fetchall()
+
+            def score(p):
+                if x.selected:
+                    return 200 if p["id"] == x.selected else 0
+                if not q:
+                    return 120 if str(p["id"]) in ids else 0
+                if norm(p["code"]) == q:
+                    return 200
+                s = norm(" ".join(str(p[k] or "") for k in ("code", "name", "alias", "brand")))
+                if all(w in s.split() for w in q.split()):
+                    return 110
+                return fuzz.WRatio(s, q) if not any(z.isdigit() for z in q) else 0
+
+            hits = sorted(
+                [(score(p), p) for p in rows if not available or (p["qty"] or 0) > 0],
+                key=lambda a: -a[0],
+            )
+            if q and (not hits or hits[0][0] < 110):
+                extracted = norm(local_query(x.text))
+                if extracted:
+                    q = extracted
+                    hits = sorted(
+                        [(score(p), p) for p in rows if not available or (p["qty"] or 0) > 0],
+                        key=lambda a: -a[0],
+                    )
+            hits = [(v, p) for v, p in hits if v >= max(80, hits[0][0] - 5)][:10]
+            reply = []
+            for v, p in hits:
+                stock = "رصيد مجهول" if p["qty"] is None else f"المتاح {p['qty']}"
+                price_text = f"{p['price'] / 100:.2f} جنيه" if p["price"] else "السعر غير مسجل"
+                if (
+                    price
+                    and len(count) == 1
+                    and len(hits) == 1
+                    and p["price"]
+                    and v >= 110
+                    and not re.search(r"\d[.,٫]\d", x.text)
+                ):
+                    price_text += f" × {count[0]} = {count[0] * p['price'] / 100:.2f} جنيه"
+                reply.append(
+                    ("اقتراح قريب • " if v < 110 else "")
+                    + f"{p['name']} {p['code']} • {stock} • {price_text}"
+                )
+            memory = dict(branch=str(x.branch), items=[str(p["id"]) for v, p in hits if v >= 110])
+            c.execute(
+                "insert into memory(shop,actor,thread,ids) values(%s,%s,%s,%s) on conflict(shop,actor,thread) do update set ids=excluded.ids,updated=now()",
+                (u["shop"], u["id"], x.thread, Jsonb(memory)),
+            )
+            return dict(
+                answer="\n".join(reply) or "مفيش تطابق مؤكد. اكتب اسم القطعة أو الكود.",
+                source="catalogue",
+                ids=memory["items"],
+            )
+
+    @api.post("/v1/ocr")
+    async def scan(r: Request):
+        from starlette.concurrency import run_in_threadpool
+
+        raw = await r.body()
+
+        def work():
+            with user(r) as (c, u):
+                permit(u, "owner", "manager")
+            require(shutil.which("tesseract"), "قارئ الصور غير متاح", 503)
+            try:
+                with Image.open(io.BytesIO(raw), formats=["JPEG", "PNG"]) as im:
+                    require(im.width * im.height <= 12000000, "الصورة كبيرة")
+                    im.verify()
+                result = subprocess.run(
+                    ["tesseract", "stdin", "stdout", "-l", "ara+eng"],
+                    input=raw,
+                    capture_output=True,
+                    timeout=25,
+                    check=True,
+                )
+                return dict(draft=result.stdout.decode()[:16000], review=True)
+            except (OSError, subprocess.SubprocessError, ValueError):
+                raise HTTPException(422, "تعذرت القراءة")
+
+        return await run_in_threadpool(work)

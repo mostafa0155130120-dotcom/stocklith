@@ -1,0 +1,255 @@
+"""Stocklith web workspace. Serve UI and API on the same origin."""
+
+from contextlib import contextmanager
+from pathlib import Path
+from uuid import uuid4, UUID
+from collections import defaultdict, deque
+import os, time, secrets, hmac, threading
+from fastapi import FastAPI, Request, Response, HTTPException
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from psycopg.errors import UniqueViolation
+from .store import db, one, digest, password, scope, permit, post, branch, lock, event
+from .domain import require, Identity, Signup, Command, Member
+
+
+def create_app():
+    api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    origin = os.environ["STOCK_ORIGIN"].rstrip("/")
+    secure = origin.startswith("https://")
+    if not secure and not origin.startswith(("http://127.0.0.1:", "http://localhost:")):
+        raise ValueError("Use HTTPS")
+    attempts = defaultdict(deque)
+    mutex = threading.Lock()
+
+    @api.middleware("http")
+    async def protect(r: Request, call):
+        if (
+            r.method not in ("GET", "HEAD")
+            and r.headers.get("origin") != origin
+            and not (
+                r.url.path.startswith("/v1/sync/")
+                and r.headers.get("authorization", "").startswith("Bearer ")
+            )
+        ):
+            return JSONResponse({"detail": "مصدر غير مسموح"}, 403)
+        if r.method == "POST":
+            size = r.headers.get("content-length", "")
+            if not size.isdigit() or int(size) > (
+                8000000 if r.url.path in ["/v1/preview", "/v1/ocr"] else 1000000
+            ):
+                return JSONResponse({"detail": "حجم الطلب غير صالح"}, 413)
+        if r.url.path in ("/v1/signup", "/v1/login", "/v1/ask", "/v1/preview", "/v1/ocr"):
+            with mutex:
+                now = time.monotonic()
+                q = attempts[(r.client.host, r.url.path)]
+                while q and now - q[0] > 60:
+                    q.popleft()
+                if len(q) >= 20:
+                    return JSONResponse({"detail": "حاول بعد دقيقة"}, 429)
+                q.append(now)
+        result = await call(r)
+        result.headers.update(
+            {
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+                "Referrer-Policy": "no-referrer",
+                "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+            }
+        )
+        return result
+
+    from fastapi.exceptions import RequestValidationError
+
+    @api.exception_handler(RequestValidationError)
+    async def invalid(r, e):
+        return JSONResponse({"detail": "راجع المدخلات المطلوبة"}, 422)
+
+    @api.exception_handler(UniqueViolation)
+    async def duplicate(r, e):
+        return JSONResponse({"detail": "الكود أو الاسم مستخدم بالفعل"}, 409)
+
+    @contextmanager
+    def user(r, device=False):
+        with db() as c:
+            auth = r.headers.get("authorization", "")
+            if device and auth.startswith("Bearer "):
+                try:
+                    shop = UUID(r.headers["x-shop"])
+                except (KeyError, ValueError):
+                    raise HTTPException(401)
+                scope(c, shop)
+                u = one(
+                    c,
+                    "select u.id,u.shop,u.role,d.branch,d.id as device from devices d join users u on u.id=d.uid and u.shop=d.shop where d.token=%s and d.active and d.expires>now() and u.active for share",
+                    digest(auth[7:]),
+                )
+            else:
+                u = one(
+                    c,
+                    "select u.id,u.shop,u.role,u.login from users u join sessions s on s.uid=u.id where s.token=%s and s.expires>now() and u.active for share",
+                    digest(r.cookies.get("stock", "")),
+                )
+            require(u, "سجّل الدخول", 401)
+            scope(c, u["shop"])
+            yield c, u
+
+    def session(c, res, uid):
+        token = secrets.token_urlsafe(32)
+        c.execute(
+            "insert into sessions values(%s,%s,now()+interval '8 hours')", (digest(token), uid)
+        )
+        res.set_cookie(
+            "stock", token, secure=secure, httponly=True, samesite="strict", max_age=28800
+        )
+        return {"ok": True}
+
+    @api.get("/health")
+    def health():
+        return {"status": "ok"}
+
+    @api.post("/v1/signup")
+    def signup(x: Signup, res: Response):
+        require(os.getenv("STOCK_SIGNUP") == "open", "التسجيل مقفول حاليًا", 403)
+        with db() as c:
+            s, i = uuid4(), uuid4()
+            scope(c, s)
+            c.execute("insert into shops(id,name) values(%s,%s)", (s, x.shop))
+            c.execute(
+                "insert into users values(%s,%s,%s,%s,'owner',true)",
+                (i, s, x.login.casefold(), password(x.password)),
+            )
+            c.execute("insert into branches values(%s,%s,'الرئيسي')", (s, uuid4()))
+            return session(c, res, i)
+
+    @api.post("/v1/login")
+    def login(x: Identity, res: Response):
+        with db() as c:
+            u = one(c, "select * from users where login=%s and active", x.login.casefold())
+            stored = u["password"] if u else "0" * 32 + ":" + "0" * 128
+            require(
+                hmac.compare_digest(password(x.password, stored.split(":")[0]), stored) and u,
+                "راجع بيانات الدخول",
+                401,
+            )
+            return session(c, res, u["id"])
+
+    @api.post("/v1/logout")
+    def logout(r: Request, res: Response):
+        with db() as c:
+            c.execute("delete from sessions where token=%s", (digest(r.cookies.get("stock", "")),))
+        res.delete_cookie("stock")
+        return {"ok": True}
+
+    @api.get("/v1/me")
+    def me(r: Request):
+        with user(r) as (c, u):
+            return dict(
+                **u,
+                **one(c, "select name,seq from shops where id=%s", u["shop"]),
+                branches=c.execute("select id,name from branches order by name").fetchall(),
+            )
+
+    @api.post("/v1/staff")
+    def staff(r: Request, x: Member):
+        with user(r) as (c, u):
+            permit(u, "owner")
+            uid = uuid4()
+            c.execute(
+                "insert into users values(%s,%s,%s,%s,%s,true)",
+                (uid, u["shop"], x.login.casefold(), password(x.password), x.role),
+            )
+            return {"id": uid}
+
+    @api.get("/v1/team")
+    def team(r: Request):
+        with user(r) as (c, u):
+            permit(u, "owner")
+            return dict(
+                users=c.execute(
+                    "select id,login,role,active from users where shop=%s", (u["shop"],)
+                ).fetchall(),
+                devices=c.execute("select id,name,active,expires from devices").fetchall(),
+            )
+
+    @api.post("/v1/revoke/{uid}")
+    def revoke(r: Request, uid: UUID):
+        with user(r) as (c, u):
+            permit(u, "owner")
+            c.execute(
+                "update users set active=false where id=%s and shop=%s and role!='owner'",
+                (uid, u["shop"]),
+            )
+            c.execute("update devices set active=false where id=%s or uid=%s", (uid, uid))
+            return {"ok": True}
+
+    @api.post("/v1/branches")
+    def new_branch(r: Request, name: str):
+        with user(r) as (c, u):
+            permit(u, "owner")
+            require(0 < len(name.strip()) <= 80)
+            lock(c, u)
+            b = uuid4()
+            c.execute("insert into branches values(%s,%s,%s)", (u["shop"], b, name.strip()))
+            c.execute(
+                "insert into balances(shop,branch,product,qty) select shop,%s,id,0 from products",
+                (b,),
+            )
+            event(c, u, uuid4(), "", "branch", dict(branch=str(b), name=name))
+            return {"id": b}
+
+    @api.get("/v1/products")
+    def products(r: Request, b: UUID, q: str = "", offset: int = 0):
+        with user(r) as (c, u):
+            branch(c, b)
+            require(0 <= offset and len(q) <= 200)
+            rows = c.execute(
+                """select p.*,a.qty,a.version as rev,count(*) over() as matches from products p join balances a on (a.shop,a.product)=(p.shop,p.id) where a.branch=%s and strpos(lower(concat_ws(' ',p.name,p.code,p.brand,p.category,p.attrs::text)),lower(%s))>0 order by lower(p.code)=lower(%s) desc,p.name,p.id limit 60 offset %s""",
+                (b, q, q, offset),
+            ).fetchall()
+            if u["role"] not in ("owner", "manager"):
+                for x in rows:
+                    x.pop("cost")
+                    x.pop("attrs")
+            return rows
+
+    @api.post("/v1/commands")
+    def command(r: Request, x: Command):
+        with user(r) as (c, u):
+            result = post(c, u, x)
+            if u["role"] == "seller":
+                for line in result["payload"]["lines"]:
+                    line.pop("cost", None)
+            return result
+
+    @api.get("/v1/events")
+    def events(r: Request, b: UUID):
+        with user(r) as (c, u):
+            permit(u, "owner", "manager")
+            branch(c, b)
+            return c.execute(
+                "select command,kind,payload,seq,posted from events where payload->>'branch'=%s or payload->>'destination'=%s order by seq desc limit 100",
+                (str(b), str(b)),
+            ).fetchall()
+
+    @api.get("/v1/export")
+    def export(r: Request):
+        with user(r) as (c, u):
+            permit(u, "owner")
+            lock(c, u)
+            return {
+                t: c.execute("select * from " + t).fetchall()
+                for t in ("branches", "products", "balances", "events")
+            }
+
+    from .imports import routes as imports
+    from .sync import routes as sync
+    from .intelligence import routes as intelligence
+
+    imports(api, user)
+    sync(api, user)
+    intelligence(api, user)
+    api.mount(
+        "/", StaticFiles(directory=Path(__file__).resolve().parents[2] / "apps/web", html=True)
+    )
+    return api

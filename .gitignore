@@ -76,3 +76,4 @@ dist-*/
 
 *.stocklith
 pending-recovery-*/
+/apps/web/workspace.js

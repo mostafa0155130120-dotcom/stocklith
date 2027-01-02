@@ -1,0 +1,23 @@
+-- Provision a dedicated schema named stock. Run migrations as a separate owner.
+SET search_path=stock;
+CREATE TABLE IF NOT EXISTS shops(id uuid PRIMARY KEY, name text NOT NULL, seq bigint NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS users(id uuid PRIMARY KEY, shop uuid REFERENCES shops, login text UNIQUE NOT NULL, password text NOT NULL, role text CHECK(role IN ('owner','manager','seller','viewer')), active boolean DEFAULT true);
+CREATE TABLE IF NOT EXISTS sessions(token text PRIMARY KEY, uid uuid REFERENCES users, expires timestamptz NOT NULL);
+CREATE TABLE IF NOT EXISTS branches(shop uuid REFERENCES shops,id uuid,name text NOT NULL,PRIMARY KEY(shop,id),UNIQUE(shop,name));
+CREATE TABLE IF NOT EXISTS products(shop uuid REFERENCES shops,id uuid,code text NOT NULL,name text NOT NULL,category text NOT NULL,brand text DEFAULT '',price bigint CHECK(price>=0),cost bigint CHECK(cost>=0),attrs jsonb NOT NULL DEFAULT '{}',version bigint DEFAULT 1,PRIMARY KEY(shop,id));
+CREATE UNIQUE INDEX IF NOT EXISTS codes ON products(shop,lower(code)) WHERE code<>'';
+CREATE TABLE IF NOT EXISTS balances(shop uuid,branch uuid,product uuid,qty integer CHECK(qty>=0),version bigint DEFAULT 1,PRIMARY KEY(shop,branch,product),FOREIGN KEY(shop,product) REFERENCES products,FOREIGN KEY(shop,branch) REFERENCES branches);
+CREATE TABLE IF NOT EXISTS events(shop uuid REFERENCES shops,seq bigint,command uuid,actor uuid NOT NULL,kind text NOT NULL,digest text NOT NULL,payload jsonb NOT NULL,posted timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(shop,seq),UNIQUE(shop,command));
+CREATE TABLE IF NOT EXISTS imports(shop uuid REFERENCES shops,id uuid,actor uuid,hash text,rows jsonb,approved uuid,created timestamptz DEFAULT now(),PRIMARY KEY(shop,id),UNIQUE(shop,actor,hash));
+CREATE TABLE IF NOT EXISTS devices(shop uuid REFERENCES shops,id uuid,token text UNIQUE,uid uuid REFERENCES users,branch uuid,name text,active boolean DEFAULT true,expires timestamptz DEFAULT now()+interval '30 days',PRIMARY KEY(shop,id),FOREIGN KEY(shop,branch) REFERENCES branches);
+CREATE TABLE IF NOT EXISTS memory(shop uuid REFERENCES shops,actor uuid,thread uuid,ids jsonb,updated timestamptz DEFAULT now(),PRIMARY KEY(shop,actor,thread));
+DO $$
+DECLARE t text;
+BEGIN
+FOREACH t IN ARRAY ARRAY['branches','products','balances','events','imports','devices','memory'] LOOP
+ EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY',t);
+ EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY',t);
+ EXECUTE format('DROP POLICY IF EXISTS workspace ON %I',t);
+ EXECUTE format('CREATE POLICY workspace ON %I USING (shop = nullif(current_setting(''stock.tenant'', true),'''')::uuid) WITH CHECK (shop = nullif(current_setting(''stock.tenant'',true),'''')::uuid)', t);
+END LOOP;
+END $$;
