@@ -1,4 +1,9 @@
 # Stocklith • feat/counter-authority
+## 2 January 2027, Cairo · batch 2 · staged worker
+
+Starting at 74ba278 on feat/counter-authority ([Windows CI passed](https://github.com/mostafa0155130120-dotcom/stocklith/actions/runs/53344507583)). backend/edge/bridge.py and requests.py now drain local movements before claiming one request and stamp the source command, device and actor on the committed movement. A lost acknowledgement is recovered from the journal. Only a staged testdata instance is accepted. No desktop installation changes. Rollback follows ADR 002.
+
+Linux PostgreSQL 16.2, temporary records, fake entitlement and FastAPI TestClient. PYTEST_ADDOPTS="-k issuing_counter" python scripts/check_hybrid.py passed both scenarios in tests/cloud/counter_lab.py. Last unit 1 → 0, local sale 12550 piastres, remote denied, no duplicate. Second shop 10 + 4 − 3 + 1 = 12, net 25100 piastres, then one web sale at 17500 despite a lost ACK and 10 retries. The frozen original extended suite also passed 26 tests, browser, OCR and database restore. No physical devices or remote deployment in this batch. Next, present requests separately from receipts in the browser.
 
 ## Batch 1 · serialized authority and durable requests
 
