@@ -1,3 +1,62 @@
+# Stocklith • feat/hybrid-workspace
+
+## 2 January 2027 • hybrid lab and counter QA
+
+**Resume from the head of `feat/hybrid-workspace`.** Application changes are in [522238f](https://github.com/mostafa0155130120-dotcom/stocklith/commit/522238feaef23ca6eb2a53cb93bedfe95de95f19). This is a development preview. No customer pilot, deployment, live data transfer, installer change or merge to main. Reproduction steps are in [HYBRID.md](HYBRID.md). Earlier entries below are historical.
+
+### Starting evidence
+
+Read README, HYBRID and HANDOFF, then reviewed the lifecycle and roadmap. The starting head [4646435](https://github.com/mostafa0155130120-dotcom/stocklith/commit/464643528b882fd6140096f15dcdcb0128a0b5e9) was 3 commits ahead and 0 behind `dev/counter-integrity` at `4c1cf3d`, with 32 files changed (+4,395 / −21). The changes were Egyptian follow-ups and conflicting imports (`c4b53eb`), the separate cloud workspace and bridge (`de1cc71`), then counter protection and lab verification (`4646435`). The [baseline Windows check](https://github.com/mostafa0155130120-dotcom/stocklith/actions/runs/53312716472) succeeded. The workflow builds the desktop and checks code and unit tests. It does not exercise cloud PostgreSQL, browsers, real inference or the installer. No hosted preview URL, deploy workflow or external deployment status was identified for the starting SHA. Only disposable loopback services were tested.
+
+### What changed and what was exercised
+
+| Area | Change and evidence |
+| --- | --- |
+| Replication | The test-only bridge checks contiguous local groups, linked purchase records, exact piastres, receipt identity, before/after, quantity, unit and total before advancing its outbox. It checks feed identity and snapshot ordering. Unsupported adjusted purchases pause before sending. A changed reply total paused the bridge and a retry recovered the committed sale without another debit. |
+| Conflict review | The owner team view lists up to 25 outstanding warnings and the total. Shop, device, command and payload digest identify a warning. Verified repeat rejection, unrelated success, foreign-shop isolation and removal on exact accepted retry. The server stores a reason and identifiers without retaining the rejected payload. Never recreate a sale to clear a warning. A paused edge still needs human reconciliation. |
+| Sync lab | The real HTTP bridge connected to a loopback Uvicorn service. Stopped the listener, counted stock offline, checked transport failure, reloaded, restarted and synced. Exercised both directions, dropped acknowledgement after commit, invalid reply, concurrent local edit during snapshot, refund and purchase. Two retries preserved a stale count of 7 locally and 10 remotely. Restore generation changes halted replication. Cloud tests also covered cursor pagination, independent batch lines, changed replay, simultaneous sale of one unit, rollback, branch isolation and revocation. |
+| Import and taxonomy | CSV/XLSX previews expose mapped headings and mapped source values. Focused review preserves absolute row indices. Explicit save retains edits and selections by shop and account with revision checks. Conflicts and model-labelled rows default off. Approval remains atomic. Managers can correct an existing category with an event, revision check and per-shop feedback. Tested a row beyond 100, stale writes, reload, repeated approval and independent feedback. No automatic recategorization of old products. |
+| Access and returns | Browser requests pin the account captured at login and recheck on visibility changes. Stale tab API requests and stale logout were refused. Checked staff roles, direct database RLS and cross-shop reads/writes. The web return dialog fetches by product ID within the branch instead of finding the name on page one. The ID endpoint was exercised, but the full long-list return UI was not replayed. |
+| Language | An explicit desktop selection of 7 had returned all 21 units. The UI now distinguishes selected items from prior response samples. Availability filtering now updates server conversation state. Reproduced and fixed the lost follow-up after excluding an empty variant. Added cloud Egyptian direction and attached-preposition matching, category lookup and protection against interpreting short or hyphenated SKUs as multipliers. |
+| Model routing | At most two allowlisted loopback Ollama tags per task. Invalid configuration disables inference. Validated labels and whole-token query spans, rejection of invented output, simulated provider failure and local fallback. Extracted suggestions cannot fill confirmed context or drive price multiplication. No remote fallback or enabled model by default. Real model measurements below used a separate local runner. |
+| Recovery | Verified cloud pg_dump/pg_restore counts, content checksums and RLS flags. Verified encrypted offline archive round-trip and rejection of corruption and a wrong phrase. The extended lab restored a mixed journal into a new PostgreSQL cluster, checked shop identity and a changed sync epoch, then refused a second restore over that directory. Linux tools were mapped into the temporary Windows layout. |
+| Schema | The cloud bootstrap adds imports.review, a forced-RLS sync_conflicts table and an index on shop and original SKU. The readiness probe checks for the new review and conflict objects. In another temporary cluster, loaded the baseline SQL and a synthetic import, applied the new SQL, rolled back, reapplied twice and verified the row, default review and forced RLS. Repeat grants on new objects as described in HYBRID. No installed database was touched. |
+
+### Verification record
+
+[Windows CI for the code commit](https://github.com/mostafa0155130120-dotcom/stocklith/actions/runs/53316650896) completed successfully. It covers the offline-safe workflow only.
+
+Linux, Python 3.12.16, Node 24.24.0, PostgreSQL 16.2 from pgserver 0.1.4, Chromium 158, Tesseract Arabic and English. All shop rows and credentials were temporary and synthetic. The counter used a staged records table and stand-ins for Windows startup, entitlement, profile and optional ONNX retrieval.
+
+- Clean npm install with Linux compatibility flags, desktop and cloud builds, 19/19 unit tests, configured ESLint, Prettier, TypeScript, Ruff, mypy and Python compilation passed. The first local unit attempt overlapped the build and missed app.js. Repeating after the build passed. The baseline cloud run passed 18 and skipped Arabic OCR. The initial Chromium wrapper lacked a binary. Both dependencies were provisioned privately for the full runs.
+- `python scripts/check_hybrid.py --browser --counter-vision "$vision"` passed 26 pytest cases, with no skips and two dependency deprecation warnings (AnyIO/pytest and Starlette TestClient/httpx). The edge case includes the counter and field subprocesses. The separate cloud browser and dump/restore checks passed. A logged 401 on the initial unauthenticated session check was expected.
+- Chromium exercised signup, add, sale, dashboard, grounded chat, CSV review, save/reload and post-import correction at desktop and narrow viewport sizes. Staged counter tests exercised F2/F8, invalid quantities, quote, double confirmation and reprint. Field tests exercised encrypted offline reload, fitment, repeated SKU, replay, linked refund and synthetic English OCR persistence. The synthetic cloud OCR check asserted an Arabic heading, one number and no stock writes. These are limited fixtures.
+- Staged transaction tests passed 320 generated slot checks, 14 Egyptian fitment/total turns, 48 insert-oracle turns and eight proposals/cancels. Standalone staged scripts passed 50 social turns plus routing, selection totals and cancellation, ASGI account permissions and revocation, and 49 malformed archive cases. The standalone account and conversation scripts use test doubles.
+- On the final run, preview/approval times were 1.672/2.747 seconds at 12k and 10.223/6.798 seconds at 50k. Exact stored-case SKU p95 was 47.44/30.20 ms across 20 warm sequential TestClient reads per size. The prior run before the equality index measured 67.58/401.88 ms. Load varied. Mixed-case fallback, free text, assistant queries and concurrent users need separate measurements.
+- Early extended runs exposed an incomplete synthetic shop profile, missing field reader assets and a disabled Unix socket. The fixture supplies the required profile, stages the OCR files and uses loopback TCP. No customer validation or test assertion was relaxed.
+
+### Real local model comparison
+
+Each cell reports correct answers out of 12 and median / p95 milliseconds. Three CPU runs used four threads, context 1024, temperature zero and the same fixed six-way choice tasks in `scripts/benchmark_hybrid.mjs`. Each prompt produced a single constrained letter. Model loading and tokenization were excluded. No real shop content was supplied. GGUF file digests matched the source metadata. No weights or model runtime enter the Windows build.
+
+| GGUF | Category | Egyptian intent | Catalogue choice | Overall |
+| --- | --- | --- | --- | --- |
+| Qwen3 0.6B Q8_0 | 3 · 568.5 / 869 | 2 · 529 / 1395 | 2 · 636.5 / 751 | 7/36 |
+| Qwen3.5 0.8B Q4_K_M | 5 · 438 / 1081 | 4 · 589.5 / 1671 | 4 · 567 / 803 | 13/36 |
+| Qwen3.5 2B Q4_K_M | 6 · 999.5 / 1151 | 3 · 817.5 / 947 | 7 · 1065.5 / 1195 | 16/36 |
+
+The 2B model led this small benchmark but selected the wrong vehicle and side in some cases. The models showed strong answer-position bias. Do not rely on these scores for production routing. Sources were Qwen/Qwen3-0.6B-GGUF at 23749fef, unsloth/Qwen3.5-0.8B-GGUF at 6ab46149 and unsloth/Qwen3.5-2B-GGUF at f6d5376b. No Gemini call was made because no verified free-tier credential was available. No paid API was used.
+
+### Next gates in order
+
+1. The Windows account database and cloud login remain separate. Cloud login names are globally unique. Device commands use the pairing owner's authority. Design explicit owner-approved account binding, offline role expiry, revocation and employee attribution before any real linkage. Keep enrollment limited to a blank test stage.
+2. Add durable human decisions for conflicting movements with verified receipts and a reconciliation trail. Cover adjusted purchases, unsupported edits, historic receipts, hard restarts, replay after restore and disconnected allocation. Do not auto-overwrite a displaced count.
+3. Repeat the model comparison on independent Egyptian, English and Franco inputs through the actual Ollama JSON paths. Use Gemini Free only with verified free access and synthetic prompts. Evaluate real invoice layouts only after separate authorization. Complete mapping templates, unmapped source preservation, resumable background parsing, variant review and conflict UX.
+4. Verify a clean signed Windows install and rollback, power interruption, real LAN, Android/iOS, printer and camera, independent security and license checks, distributed throttling, retention and recovery. Verify hosted preview availability separately. Expand CI to the hybrid lab. Keep [the commercial backlog](PRODUCT_ROADMAP.md), including orders, supplier returns, pack conversion, discounts, credit, warranties and shift close, behind Stage 0.
+5. No production release or merge to main without owner approval.
+
+---
+
 # Stocklith • dev/counter-integrity
 
 ## 31 December 2026 • ready for independent QA
