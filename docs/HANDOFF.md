@@ -1,3 +1,65 @@
+# Stocklith • feat/counter-authority
+
+## 2 January 2027, Cairo · validation of the isolated pilot
+
+Branch feat/counter-authority, [draft PR 4](https://github.com/mostafa0155130120-dotcom/stocklith/pull/4). Started on 7c2e83e. Application 9cb5c1d, tests and workflow f709d30. Lab deployment dpl_Ebpuv9eTzJB3FQiEQb54L1SxkyVK on [the private invite lab](https://stocklith-lab-53612.vercel.app). HTML, bundled JS and CSS matched the tested local assets byte for byte. Ready returned 200, anonymous account lookup 401. No API credentials or customer records in the build. Hosted OCR is unavailable, upload limit 4 MB, inference disabled. Preserve the invite-only setting and a separate restricted database role.
+
+| Scope | Status | Evidence |
+| --- | --- | --- |
+| Linked web requests | موجودة ومختبرة في المعمل | Mobile-width browser submitted a request, reloaded, cancelled. SQL-backed API held inventory until counter acknowledgement. |
+| Last item | موجودة ومختبرة في المعمل | HTTPS, T1, 1 → 0, one receipt for EGP 125.50, remote request rejected, no pending requests. |
+| Stock day | موجودة ومختبرة في المعمل | Second shop T1, 10 + 4 − 3 + 1 = 12. Refund EGP 125.50 after repricing to 175. One subsequent sale after dropped response and ten retries, 11 units remaining and EGP 426 net. |
+| Web isolation | موجودة ومختبرة في المعمل | Both owners logged back in over HTTPS. Same employee name in both shops, denial without shop ID and for the other shop, no seller cost/export or owner requests. Both sessions lost access after revocation. |
+| Hardware and recovery | تحتاج تحققًا | Two independent Linux stages, ephemeral records and simulated Windows entitlement. Recovery and cloud restore passed locally. No hardware, real printer, Windows installer, or long-term offline trial. |
+| Staff permissions | موجودة جزئيًا | Scoped identity and role checks available. Individual permission sets, offline provisioning and change history remain open. |
+| Model evaluation | موجودة جزئيًا | The default deterministic path works without external keys. Free Gemini project unavailable behind Google sign-in. No automatic external routing. |
+| Full release | غير جاهزة | 1/5/10-user load, recovery generations, staff enrollment, per-action access, old-install upgrade, historic journal matching and the remaining roadmap gates require work. |
+
+Repeat on Linux with the commands in HYBRID.md. Latest local results 19 desktop and 31 hybrid tests, 2 dependency warnings, browser, offline OCR, recovery and restored database all passed. Warm exact-code p95 at 12k/50k was 79.73/127.14 ms on this run. These values are sequential local API measurements. Enrollment duration, remote latency and concurrent throughput are separate gates.
+
+[Windows](https://github.com/mostafa0155130120-dotcom/stocklith/actions/runs/53345946731) passed. The [initial hosted Linux run](https://github.com/mostafa0155130120-dotcom/stocklith/actions/runs/53345946788) passed 30, skipped one Arabic OCR fixture. This batch installs Noto Arabic and checks language and shaping support before testing. Verify the actual counts on the new run. Nothing in the desktop build or cloud runtime changed in this follow-up.
+
+On Ollama 0.40.26, repeat the 12 synthetic label smoke cases with python -m scripts.benchmark_categories. Four groups of three per model, using the actual JSON path. The first run using the same cases and STOCK_MODEL with no task override matched 8/12 by rules. Qwen3.5 2B alone matched 1/12 with three missing after 12 seconds, 4B alone matched 5/12 with no missing. Retaining every rule match then using the model outputs for the four unresolved inputs gives 9/12 and 11/12 respectively. This is a replay on batches of all rows, not evidence of deployed routing accuracy. Do not promote either on these figures. Independent labeled acceptance and repeatability still required.
+
+Next safe slice is to enforce individual operation grants on web submission and counter claim, with revocation between those steps. Keep real enrollment disabled. For a manual trial use a fresh synthetic shop only, load a dummy SKU before linking and never use the same pair on two machines. Stop the lab worker and suspend writes on any mismatch. Preserve pending commands and both journals before any restore. No offline customer upgrade or rollback is required.
+
+## 2 January 2027, Cairo · batch 5 · verification workflow
+
+From 9cb5c1d on feat/counter-authority. .github/workflows/hybrid-lab.yml targets PRs to feat/hybrid-workspace and manual runs. Preserves the existing Windows job. No deployment or external database credentials. Disposable Ubuntu 24.04 PostgreSQL 16, Chromium, both Tesseract language packs and the extended hybrid suite. YAML parsed locally. Hosted result pending. Revert the workflow alone to remove this job. No data migration.
+
+The HTTPS run on lab build 97a6bcb completed the second shop including simulation of a dropped reply after successful submission and ten subsequent sync cycles. Exactly one matching sale remained, ending at 11 units, 42600 piastres. Synthetic shop one remained at 0 with 12550 piastres. Next, check the hosted employee path and CI.
+
+## 2 January 2027, Cairo · batch 4 · scoped employee names
+
+Starting 97a6bcb ([Windows CI](https://github.com/mostafa0155130120-dotcom/stocklith/actions/runs/53345614468) passed). New web staff in the invite lab and explicitly linked shops now use Shop ID and login. An additive staff_login column and partial unique index allow the same name at two shops. Existing users retain their login. New employee rows use an internal UUID and never authenticate in the global path. The team panel displays Shop ID. /v1/counter returns last contact, last confirmed event time, credential availability and a user-filtered pending count. UI distinguishes these timestamps. Existing role presets remain, individual entitlements and Windows offline identity are open gates.
+
+Linux targeted PYTEST_ADDOPTS="-k mixed_employee" python scripts/check_hybrid.py passed one two-shop test covering duplicate names, no global access, cross-shop password denial and counter contact. Both builds, lint, typing, Ruff and 19 unit tests passed. Lab migrations applied to the two known synthetic shops only. Do not drop the column or deploy an earlier authentication service once employee enrollment starts. Use the same schema and freeze logins before restoring. Staging on 97a6bcb also reconciled the second tenant's purchase, repricing and original-price return to 12 units and EGP 251. Next, verify extended tests on this revision and remote isolation after rollout.
+
+## 2 January 2027, Cairo · batch 3 · private web lab
+
+Starts at f023d01 on feat/counter-authority. apps/web/main.jsx now shows waiting, in-progress, rejected, cancelled and issued states with the linked receipt number, and only offers supported commands after explicit single-counter assignment. Disposable enrollment only. An owner can assign one blank lab device and cannot switch the writer back by revoking it. Signup is disabled by default, the hosted lab requires a synthetic owner email and a single-use invitation. backend/cloud/{app,domain,sync}.py and schema.sql add invitation redemption in the account transaction, plus API-only serving. Static packaging in scripts/stage_web.py uses an allowlist. Do not deploy to a real shop.
+
+Linux 3.12 / PostgreSQL 16.2 / Chromium. Both builds, lint, typecheck, Ruff, mypy, npm test (19/19) passed. python scripts/check_hybrid.py --browser --counter-vision "$vision" passed 30 cases, two dependency warnings. Browser passed enrollment, CSV correction, dashboard, mobile sizing, pending sale, reload and cancellation. Temporary desktop recovery and PostgreSQL dump/restore passed. Exact warm lookup p95 for 12k and 50k rows was 35.52 and 68.52 ms locally. No concurrent performance claim. No Windows hardware, printer, actual phones or live customers tested.
+
+Personal [lab](https://stocklith-lab-53612.vercel.app) only. Vercel deployment dpl_CHvdr6bbhb4TmuaFbYxJmEJBCp1T uses the dedicated lab project's default alias (provider target production), separate empty Neon stocklith-hybrid-lab, restricted runtime role, additive DDL. /health, /ready and login screen verified over HTTPS. Synthetic sign-up, logout/login, pairing, empty staged counter pulling stock, offline sale, pending request and reconciliation confirmed online. Real registration closed. Render connection unavailable. No changes to the owner's separate staging database or any production application. Rollback freezes new requests, preserves ledger and pending queue, then restores a compatible lab snapshot. Never revert to a two-writer build on the linked database.
+
+CPU Ollama smoke with backend.cloud.models.infer, no cloud fallback. Two Egyptian queries kept the search qualifiers but also filler words. For فلتر زيت, تيل فرامل, بوجيهات with expected الفلاتر, الفرامل, الموتور the rules matched 3/3, qwen3.5:2b 1/3 in 4.83s and qwen3.5:4b 2/3 in 7.03s after loading. Tiny sample, no new model enabled. AI Studio required Google sign-in. No Gemini free project verified or key used. Remaining work includes independent model evaluation, durable cross-process throttles, mixed employee identity, per-action permissions, recovery generations and hardware gates. Next, include current counter freshness and complete the two-shop checks.
+
+
+Starting at 74ba278 on feat/counter-authority ([Windows CI passed](https://github.com/mostafa0155130120-dotcom/stocklith/actions/runs/53344507583)). backend/edge/bridge.py and requests.py now drain local movements before claiming one request and stamp the source command, device and actor on the committed movement. A lost acknowledgement is recovered from the journal. Only a staged testdata instance is accepted. No desktop installation changes. Rollback follows ADR 002.
+
+Linux PostgreSQL 16.2, temporary records, fake entitlement and FastAPI TestClient. PYTEST_ADDOPTS="-k issuing_counter" python scripts/check_hybrid.py passed both scenarios in tests/cloud/counter_lab.py. Last unit 1 → 0, local sale 12550 piastres, remote denied, no duplicate. Second shop 10 + 4 − 3 + 1 = 12, net 25100 piastres, then one web sale at 17500 despite a lost ACK and 10 retries. The frozen original extended suite also passed 26 tests, browser, OCR and database restore. No physical devices or remote deployment in this batch. Next, present requests separately from receipts in the browser.
+
+## Batch 1 · serialized authority and durable requests
+
+After the red test the linked path now holds the shop lock, queues the command, and refuses duplicate devices, unsupported catalogue writes, branch creation and import approvals. The unconverted path remains separate. Targeted isolated PostgreSQL test passed, including 10 retries, one sale, 1250 piastres, 0 remaining. The initial extended run passed 26 pytest cases but its browser saw newer code against the earlier schema and failed on missing counter_binding. Readiness now checks both new relations. Repeat on a frozen source tree. Next gate, consume requests through the staged counter. See ADR 002 for rollback.
+
+## 2 January 2027, Cairo · batch 0
+
+Base 7c2e83e766a550e3c300b7be2385ba553cb0e754 on feat/hybrid-workspace. Verified 141 blobs against GitHub in a clean checkout. Five commits ahead of dev/counter-integrity, zero behind, 39 changed paths. Last five in reverse order 7c2e83e, 522238f, 4646435, de1cc71 and c4b53eb. [Windows baseline](https://github.com/mostafa0155130120-dotcom/stocklith/actions/runs/53316868883) green. GitHub deployments and environments endpoints unavailable through this connector. No deployment was visible in the dedicated Vercel lab at preflight.
+
+Linux, Python 3.12, pgserver PostgreSQL 16.2, headless Chromium. Checked .github/workflows/checks.yml, built both clients, ran lint, typecheck, Ruff, mypy and 19 desktop unit tests successfully. The original scripts/check_hybrid.py --browser passed 26 tests, browser scenarios and cloud restore. See [the authority decision and matrix](COUNTER_AUTHORITY.md). The new test_counter_last_unit on the unmodified source returned 200 with an immediate 1250-piastre debit instead of 202. This red test is intentional in the baseline commit. No migration or customer access. Next, prevent direct cloud writes to linked shops.
+
 # Stocklith • feat/hybrid-workspace
 
 ## 2 January 2027 • hybrid lab and counter QA

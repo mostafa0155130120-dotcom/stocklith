@@ -53,7 +53,12 @@ class Identity(Strict):
         return value
 
 
+class Login(Identity):
+    shop_id: UUID | None = None
+
+
 class Signup(Identity):
+    invitation: str = Field(default="", max_length=128)
     shop: str = Field(min_length=1, max_length=80)
 
 

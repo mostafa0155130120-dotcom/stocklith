@@ -99,6 +99,16 @@ def command(rows, state, bills):
         id=str(uuid5(UUID(state["installation"]), f"{state['epoch']}:{row['id']}")),
         occurred_at=row.get("occurredAt") or row["time"],
     )
+    if row.get("webCommand"):
+        check(
+            all(
+                e.get("webCommand") == row["webCommand"]
+                and e.get("webDevice") == state.get("device")
+                for e in rows
+            ),
+            "Different receipt or device",
+        )
+        cmd["id"] = row["webCommand"]
     if kind == "purchase":
         bill = bills.get(row["id"])
         check(
@@ -186,7 +196,13 @@ worker_lock = threading.Lock()
 def sync(s, http, pair):
     """Serialize workers, without blocking counter sales during network waits."""
     with worker_lock:
-        return exchange(s, http, pair)
+        state = exchange(s, http, pair)
+        if pair.get("counter"):
+            from .requests import consume
+
+            if consume(s, http, pair, state):
+                return exchange(s, http, pair)
+        return state
 
 
 def exchange(s, http, pair):
@@ -210,6 +226,7 @@ def exchange(s, http, pair):
                 shop=pair["shop"],
                 branch=pair["branch"],
                 installation=installation,
+                device=pair.get("id"),
                 epoch=epoch.read_text(),
                 items={},
                 local=0,
@@ -222,6 +239,8 @@ def exchange(s, http, pair):
             == (pair["shop"], pair["branch"], installation, epoch.read_text()),
             "Different installation, branch or restored epoch",
         )
+        if pair.get("counter"):
+            check(state.get("device") == pair.get("id"), "Counter binding changed")
         check(saved or not (s.parts or s.logs), "Enrollment requires a blank test installation")
 
         def persist():

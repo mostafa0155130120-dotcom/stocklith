@@ -1,10 +1,11 @@
 """Opt-in replication for paired devices. Cursor pages use committed shop order."""
 
 from uuid import UUID, uuid4
-import secrets
+import os, secrets
 from pydantic import Field
 from fastapi import Request, HTTPException
 from psycopg.errors import UniqueViolation
+from .authority import unlinked, issued_by
 from .domain import Strict, Command, require
 from .store import permit, lock, branch, digest, post
 
@@ -15,10 +16,22 @@ class Push(Strict):
 
 def routes(api, user):
     @api.post("/v1/devices")
-    def pair(r: Request, b: UUID, name: str):
+    def pair(r: Request, b: UUID, name: str, counter: bool = False):
         with user(r) as (c, u):
             permit(u, "owner")
+            lock(c, u)
+            unlinked(c)
             branch(c, b)
+            require(
+                counter or os.getenv("STOCK_SIGNUP") != "invite", "التجربة تدعم كاشير واحد فقط", 409
+            )
+            if counter:
+                require(
+                    not c.execute("select 1 from devices where active").fetchone()
+                    and c.execute("select count(*) n from branches").fetchone()["n"] == 1,
+                    "راجع الأجهزة والفروع قبل الربط",
+                    409,
+                )
             require(1 <= len(name.strip()) <= 100)
             token = secrets.token_urlsafe(32)
             i = uuid4()
@@ -26,7 +39,12 @@ def routes(api, user):
                 "insert into devices(shop,id,token,uid,branch,name) values(%s,%s,%s,%s,%s,%s)",
                 (u["shop"], i, digest(token), u["id"], b, name),
             )
-            return dict(shop=u["shop"], branch=b, id=i, token=token)
+            if counter:
+                c.execute(
+                    "insert into counter_binding(shop,device,branch) values(%s,%s,%s)",
+                    (u["shop"], i, b),
+                )
+            return dict(shop=u["shop"], branch=b, id=i, token=token, counter=counter)
 
     @api.post("/v1/sync/push")
     def push(r: Request, x: Push):
@@ -47,7 +65,7 @@ def routes(api, user):
                             403,
                         )
                         require(not ids.intersection(blocked), "حركة سابقة تحتاج مراجعة", 409)
-                        result = post(c, u, cmd)
+                        result = post(c, issued_by(c, u, cmd), cmd)
                     # Only the exact accepted retry clears an outstanding warning.
                     c.execute(
                         "delete from sync_conflicts where shop=%s and device=%s and command=%s and digest=%s",

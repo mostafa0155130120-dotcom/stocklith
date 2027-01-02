@@ -4,13 +4,14 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4, UUID
 from collections import defaultdict, deque
-import os, time, secrets, hmac, threading
+import re, shutil, os, time, secrets, hmac, threading
 from fastapi import FastAPI, Request, Response, HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg.errors import UniqueViolation
 from .store import db, one, digest, password, scope, permit, post, branch, lock, event
-from .domain import require, Identity, Signup, Command, Member
+from . import authority
+from .domain import require, Login, Signup, Command, Member
 
 
 def create_app():
@@ -87,7 +88,7 @@ def create_app():
             else:
                 u = one(
                     c,
-                    "select u.id,u.shop,u.role,u.login from users u join sessions s on s.uid=u.id where s.token=%s and s.expires>now() and u.active for share",
+                    "select u.id,u.shop,u.role,coalesce(u.staff_login,u.login) login from users u join sessions s on s.uid=u.id where s.token=%s and s.expires>now() and u.active for share",
                     digest(r.cookies.get("stock", "")),
                 )
             require(u, "سجّل الدخول", 401)
@@ -116,6 +117,10 @@ def create_app():
                     c,
                     """select to_regclass('stock.products') is not null
                     and to_regclass('stock.sync_conflicts') is not null
+                    and to_regclass('stock.counter_binding') is not null
+                    and to_regclass('stock.counter_requests') is not null
+                    and exists(select 1 from information_schema.columns where table_schema='stock'
+                                and table_name='users' and column_name='staff_login')
                     and exists (select 1 from information_schema.columns where table_schema='stock'
                                 and table_name='imports' and column_name='review') as ready""",
                 )["ready"],
@@ -128,14 +133,45 @@ def create_app():
     def health():
         return {"status": "ok"}
 
+    @api.get("/v1/config")
+    def config():
+        return dict(
+            signup=os.getenv("STOCK_SIGNUP", "closed"),
+            ocr=bool(shutil.which("tesseract")),
+            max_mb=4 if os.getenv("STOCK_API_ONLY") else 8,
+        )
+
     @api.post("/v1/signup")
     def signup(x: Signup, res: Response):
-        require(os.getenv("STOCK_SIGNUP") == "open", "التسجيل مقفول حاليًا", 403)
+        mode = os.getenv("STOCK_SIGNUP")
+        require(mode in ("invite", "open"), "التسجيل مقفول حاليًا", 403)
+        key = digest(x.invitation.strip())
+        if mode == "invite":
+            require(
+                x.invitation.strip()
+                and any(
+                    hmac.compare_digest(key, h) for h in os.getenv("STOCK_INVITES", "").split(",")
+                ),
+                "راجع دعوة التجربة",
+                403,
+            )
+            require(re.fullmatch(r"[^@\s]+@[^@\s]+[.][^@\s]+", x.login), "اكتب بريد المالك", 422)
         with db() as c:
             require(x.shop.strip())
             s, i = uuid4(), uuid4()
             scope(c, s)
             c.execute("insert into shops(id,name) values(%s,%s)", (s, x.shop))
+            if mode == "invite":
+                require(
+                    one(
+                        c,
+                        "insert into redeemed(digest,shop) values(%s,%s) on conflict do nothing returning shop",
+                        key,
+                        s,
+                    ),
+                    "الدعوة مستخدمة",
+                    409,
+                )
             c.execute(
                 "insert into users values(%s,%s,%s,%s,'owner',true)",
                 (i, s, x.login.casefold(), password(x.password)),
@@ -144,9 +180,21 @@ def create_app():
             return session(c, res, i)
 
     @api.post("/v1/login")
-    def login(x: Identity, res: Response):
+    def login(x: Login, res: Response):
         with db() as c:
-            u = one(c, "select * from users where login=%s and active", x.login.casefold())
+            if x.shop_id is not None:
+                u = one(
+                    c,
+                    "select id,password from users where shop=%s and staff_login=%s and active and role<>'owner'",
+                    x.shop_id,
+                    x.login.casefold(),
+                )
+            else:
+                u = one(
+                    c,
+                    "select id,password from users where login=%s and staff_login is null and active",
+                    x.login.casefold(),
+                )
             stored = u["password"] if u else "0" * 32 + ":" + "0" * 128
             require(
                 hmac.compare_digest(password(x.password, stored.split(":")[0]), stored) and u,
@@ -171,6 +219,7 @@ def create_app():
         with user(r) as (c, u):
             return dict(
                 **u,
+                counter=bool(authority.binding(c)),
                 **one(c, "select name,seq from shops where id=%s", u["shop"]),
                 branches=c.execute("select id,name from branches order by name").fetchall(),
             )
@@ -180,9 +229,18 @@ def create_app():
         with user(r) as (c, u):
             permit(u, "owner")
             uid = uuid4()
+            scoped = os.getenv("STOCK_SIGNUP") == "invite" or bool(authority.binding(c))
+            label = x.login.casefold()
             c.execute(
-                "insert into users values(%s,%s,%s,%s,%s,true)",
-                (uid, u["shop"], x.login.casefold(), password(x.password), x.role),
+                "insert into users(id,shop,login,password,role,active,staff_login) values(%s,%s,%s,%s,%s,true,%s)",
+                (
+                    uid,
+                    u["shop"],
+                    str(uid) if scoped else label,
+                    password(x.password),
+                    x.role,
+                    label if scoped else None,
+                ),
             )
             return {"id": uid}
 
@@ -193,7 +251,8 @@ def create_app():
             return dict(
                 sequence=one(c, "select seq from shops where id=%s", u["shop"])["seq"],
                 users=c.execute(
-                    "select id,login,role,active from users where shop=%s", (u["shop"],)
+                    "select id,coalesce(staff_login,login) login,role,active,staff_login is not null scoped from users where shop=%s",
+                    (u["shop"],),
                 ).fetchall(),
                 conflicts=c.execute("""select device,command,kind,reason,seen,count(*) over() as total
                     from sync_conflicts order by seen desc,device,command limit 25""").fetchall(),
@@ -219,6 +278,8 @@ def create_app():
             permit(u, "owner")
             require(0 < len(name.strip()) <= 80)
             lock(c, u)
+            authority.unlinked(c)
+            require(os.getenv("STOCK_SIGNUP") != "invite", "محل واحد في التجربة", 409)
             b = uuid4()
             c.execute("insert into branches values(%s,%s,%s)", (u["shop"], b, name.strip()))
             c.execute(
@@ -281,8 +342,12 @@ def create_app():
             return row
 
     @api.post("/v1/commands")
-    def command(r: Request, x: Command):
+    def command(r: Request, x: Command, res: Response):
         with user(r) as (c, u):
+            lock(c, u)
+            if link := authority.binding(c):
+                res.status_code = 202
+                return authority.queue(c, u, x, link)
             result = post(c, u, x)
             if u["role"] == "seller":
                 for line in result["payload"]["lines"]:
@@ -315,7 +380,10 @@ def create_app():
 
     imports(api, user)
     sync(api, user)
+    authority.routes(api, user)
     intelligence(api, user)
+    if os.getenv("STOCK_API_ONLY"):
+        return api
     api.mount(
         "/", StaticFiles(directory=Path(__file__).resolve().parents[2] / "apps/web", html=True)
     )

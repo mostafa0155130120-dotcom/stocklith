@@ -605,3 +605,95 @@ def test_pending_conflict_survives_unrelated_ack():
     assert not b.get("/v1/team").json()["conflicts"]
     assert len(push(sale(x, 1), later)["ack"]) == 2
     assert not a.get("/v1/team").json()["conflicts"]
+
+
+def test_counter_last_unit():
+    a = account()
+    product = add(a, qty=1)
+    pair = a.post("/v1/devices?name=QA&counter=true&b=" + a.b, json={}).json()
+    e = client()
+    e.headers.update({"authorization": "Bearer " + pair["token"], "x-shop": pair["shop"]})
+    # An offline journal already contains this sale. The website still sees one.
+    sale = dict(kind="sale", id=uid(), branch=a.b, lines=[line(product, 1)], confirm=True)
+    web = dict(sale, id=uid())
+    pending = a.post("/v1/commands", json=web)
+    assert pending.status_code == 202 and pending.json()["status"] == "waiting", pending.text
+    assert a.get("/v1/products?b=" + a.b).json()[0]["qty"] == 1
+    assert len(a.get("/v1/export").json()["events"]) == 1
+    for _ in range(10):
+        result = e.post("/v1/sync/push", json=dict(commands=[sale])).json()
+        assert len(result["ack"]) == 1 and result["ack"][0]["payload"]["total"] == 1250
+    assert a.get("/v1/products?b=" + a.b).json()[0]["qty"] == 0
+    assert a.get("/v1/summary?b=" + a.b).json()["sales"] == 1250
+    assert a.post("/v1/devices?name=two&counter=true&b=" + a.b, json={}).status_code == 409
+    assert a.post("/v1/commands", json=dict(web, lines=[line(product, 2)])).status_code == 409
+    assert a.post("/v1/commands", json=web).json()["status"] == "waiting"
+
+
+def test_invite_redeemed_once(monkeypatch):
+    from backend.cloud.store import digest
+
+    code = uid()
+    monkeypatch.setenv("STOCK_SIGNUP", "invite")
+    monkeypatch.setenv("STOCK_INVITES", digest(code))
+    a = client()
+    x = dict(login=uid() + "@example.invalid", password=uid(), shop="lab")
+    assert a.post("/v1/signup", json=x).status_code == 403
+    assert a.post("/v1/signup", json=dict(x, invitation=code)).status_code == 200
+    assert (
+        client()
+        .post("/v1/signup", json=dict(x, login=uid() + "@example.invalid", invitation=code))
+        .status_code
+        == 409
+    )
+    b = a.get("/v1/me").json()["branches"][0]["id"]
+    assert a.post("/v1/devices?name=legacy&b=" + b, json={}).status_code == 409
+
+
+def test_pending_permissions_and_cancel():
+    a, other = account(), account()
+    x = add(a)
+    login = dict(login=uid(), password=uid())
+    member = a.post("/v1/staff", json=dict(login, role="seller")).json()
+    s = client()
+    s.post("/v1/login", json=login).raise_for_status()
+    s.b = a.b
+    pair = a.post("/v1/devices?name=qa&counter=true&b=" + a.b, json={}).json()
+    d = client()
+    d.headers.update({"authorization": "Bearer " + pair["token"], "x-shop": pair["shop"]})
+    req = send(s, "sale", lines=[line(x, 1)]).json()["command"]
+    url = "/v1/requests/" + req + "/cancel"
+    assert other.get("/v1/requests").json() == []
+    assert other.post(url, json={}).status_code == 409
+    assert s.post(url, json={}).json()["status"] == "cancelled"
+    assert send(s, "sale", lines=[line(x, 2)]).status_code == 202
+    a.post("/v1/revoke/" + member["id"], json={}).raise_for_status()
+    assert d.post("/v1/sync/next", json={}).json() == {}
+    assert [q["status"] for q in a.get("/v1/requests").json()] == ["rejected", "cancelled"]
+    assert a.get("/v1/products?b=" + a.b).json()[0]["qty"] == 5
+
+
+def test_mixed_employee_identity_and_device_freshness():
+    a, b = account(), account()
+    name = uid()
+    staff = []
+    for shop in (a, b):
+        device = shop.post("/v1/devices?counter=true&name=qa&b=" + shop.b, json={}).json()
+        assert shop.get("/v1/counter").json()["seen"] is None
+        creds = dict(login=name, password=uid())
+        shop.post("/v1/staff", json=dict(creds, role="seller")).raise_for_status()
+        assert shop.post("/v1/staff", json=dict(creds, role="viewer")).status_code == 409
+        assert client().post("/v1/login", json=creds).status_code == 401
+        signed = client()
+        creds["shop_id"] = device["shop"]
+        signed.post("/v1/login", json=creds).raise_for_status()
+        assert signed.get("/v1/me").json()["shop"] == device["shop"]
+        d = client()
+        d.headers.update({"authorization": "Bearer " + device["token"], "x-shop": device["shop"]})
+        d.get("/v1/sync/pull").raise_for_status()
+        assert signed.get("/v1/counter").json()["seen"]
+        staff.append(creds)
+    assert (
+        client().post("/v1/login", json=dict(staff[0], shop_id=staff[1]["shop_id"])).status_code
+        == 401
+    )
