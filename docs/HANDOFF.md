@@ -1,5 +1,11 @@
 # Stocklith • feat/counter-authority
 
+## 2 January 2027, Cairo · batch 5 · verification workflow
+
+From 9cb5c1d on feat/counter-authority. .github/workflows/hybrid-lab.yml targets PRs to feat/hybrid-workspace and manual runs. Preserves the existing Windows job. No deployment or external database credentials. Disposable Ubuntu 24.04 PostgreSQL 16, Chromium, both Tesseract language packs and the extended hybrid suite. YAML parsed locally. Hosted result pending. Revert the workflow alone to remove this job. No data migration.
+
+The HTTPS run on lab build 97a6bcb completed the second shop including simulation of a dropped reply after successful submission and ten subsequent sync cycles. Exactly one matching sale remained, ending at 11 units, 42600 piastres. Synthetic shop one remained at 0 with 12550 piastres. Next, check the hosted employee path and CI.
+
 ## 2 January 2027, Cairo · batch 4 · scoped employee names
 
 Starting 97a6bcb ([Windows CI](https://github.com/mostafa0155130120-dotcom/stocklith/actions/runs/53345614468) passed). New web staff in the invite lab and explicitly linked shops now use Shop ID and login. An additive staff_login column and partial unique index allow the same name at two shops. Existing users retain their login. New employee rows use an internal UUID and never authenticate in the global path. The team panel displays Shop ID. /v1/counter returns last contact, last confirmed event time, credential availability and a user-filtered pending count. UI distinguishes these timestamps. Existing role presets remain, individual entitlements and Windows offline identity are open gates.
