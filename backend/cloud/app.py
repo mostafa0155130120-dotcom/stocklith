@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg.errors import UniqueViolation
 from .store import db, one, digest, password, scope, permit, post, branch, lock, event
+from . import authority
 from .domain import require, Identity, Signup, Command, Member
 
 
@@ -116,6 +117,8 @@ def create_app():
                     c,
                     """select to_regclass('stock.products') is not null
                     and to_regclass('stock.sync_conflicts') is not null
+                    and to_regclass('stock.counter_binding') is not null
+                    and to_regclass('stock.counter_requests') is not null
                     and exists (select 1 from information_schema.columns where table_schema='stock'
                                 and table_name='imports' and column_name='review') as ready""",
                 )["ready"],
@@ -171,6 +174,7 @@ def create_app():
         with user(r) as (c, u):
             return dict(
                 **u,
+                counter=bool(authority.binding(c)),
                 **one(c, "select name,seq from shops where id=%s", u["shop"]),
                 branches=c.execute("select id,name from branches order by name").fetchall(),
             )
@@ -219,6 +223,7 @@ def create_app():
             permit(u, "owner")
             require(0 < len(name.strip()) <= 80)
             lock(c, u)
+            authority.unlinked(c)
             b = uuid4()
             c.execute("insert into branches values(%s,%s,%s)", (u["shop"], b, name.strip()))
             c.execute(
@@ -281,8 +286,12 @@ def create_app():
             return row
 
     @api.post("/v1/commands")
-    def command(r: Request, x: Command):
+    def command(r: Request, x: Command, res: Response):
         with user(r) as (c, u):
+            lock(c, u)
+            if link := authority.binding(c):
+                res.status_code = 202
+                return authority.queue(c, u, x, link)
             result = post(c, u, x)
             if u["role"] == "seller":
                 for line in result["payload"]["lines"]:
@@ -315,6 +324,7 @@ def create_app():
 
     imports(api, user)
     sync(api, user)
+    authority.routes(api, user)
     intelligence(api, user)
     api.mount(
         "/", StaticFiles(directory=Path(__file__).resolve().parents[2] / "apps/web", html=True)

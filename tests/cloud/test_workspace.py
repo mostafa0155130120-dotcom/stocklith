@@ -605,3 +605,26 @@ def test_pending_conflict_survives_unrelated_ack():
     assert not b.get("/v1/team").json()["conflicts"]
     assert len(push(sale(x, 1), later)["ack"]) == 2
     assert not a.get("/v1/team").json()["conflicts"]
+
+
+def test_counter_last_unit():
+    a = account()
+    product = add(a, qty=1)
+    pair = a.post("/v1/devices?name=QA&counter=true&b=" + a.b, json={}).json()
+    e = client()
+    e.headers.update({"authorization": "Bearer " + pair["token"], "x-shop": pair["shop"]})
+    # An offline journal already contains this sale. The website still sees one.
+    sale = dict(kind="sale", id=uid(), branch=a.b, lines=[line(product, 1)], confirm=True)
+    web = dict(sale, id=uid())
+    pending = a.post("/v1/commands", json=web)
+    assert pending.status_code == 202 and pending.json()["status"] == "waiting", pending.text
+    assert a.get("/v1/products?b=" + a.b).json()[0]["qty"] == 1
+    assert len(a.get("/v1/export").json()["events"]) == 1
+    for _ in range(10):
+        result = e.post("/v1/sync/push", json=dict(commands=[sale])).json()
+        assert len(result["ack"]) == 1 and result["ack"][0]["payload"]["total"] == 1250
+    assert a.get("/v1/products?b=" + a.b).json()[0]["qty"] == 0
+    assert a.get("/v1/summary?b=" + a.b).json()["sales"] == 1250
+    assert a.post("/v1/devices?name=two&counter=true&b=" + a.b, json={}).status_code == 409
+    assert a.post("/v1/commands", json=dict(web, lines=[line(product, 2)])).status_code == 409
+    assert a.post("/v1/commands", json=web).json()["status"] == "waiting"

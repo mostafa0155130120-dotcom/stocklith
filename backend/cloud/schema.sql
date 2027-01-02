@@ -22,10 +22,23 @@ CREATE TABLE IF NOT EXISTS sync_conflicts(
     reason text NOT NULL, seen timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY(shop,device,command,digest), FOREIGN KEY(shop,device) REFERENCES devices
 );
+-- Counter authority is explicit. Revocation never silently restores a web writer.
+CREATE TABLE IF NOT EXISTS counter_binding(
+ shop uuid primary key, device uuid not null, branch uuid not null,
+ foreign key(shop,device) references devices,foreign key(shop,branch) references branches
+);
+CREATE TABLE IF NOT EXISTS counter_requests(
+ shop uuid, device uuid not null, actor uuid not null, command uuid, body jsonb not null,
+ fingerprint text not null, created timestamptz not null default now(),
+ position bigint generated always as identity,
+ status text not null default 'waiting' check(status in ('waiting','executing','confirmed','rejected','cancelled')),
+ reason text, primary key(shop,command),foreign key(shop,device) references devices
+);
+CREATE INDEX IF NOT EXISTS waiting_by_shop ON counter_requests(shop,position) WHERE status IN ('waiting','executing');
 DO $$
 DECLARE t text;
 BEGIN
-FOREACH t IN ARRAY ARRAY['branches','products','balances','events','imports','devices','memory','category_feedback','sync_status','sync_conflicts'] LOOP
+FOREACH t IN ARRAY ARRAY['branches','products','balances','events','imports','devices','memory','category_feedback','sync_status','sync_conflicts','counter_binding','counter_requests'] LOOP
  EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY',t);
  EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY',t);
  EXECUTE format('DROP POLICY IF EXISTS workspace ON %I',t);

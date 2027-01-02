@@ -1,3 +1,15 @@
+# Stocklith • feat/counter-authority
+
+## Batch 1 · serialized authority and durable requests
+
+After the red test the linked path now holds the shop lock, queues the command, and refuses duplicate devices, unsupported catalogue writes, branch creation and import approvals. The unconverted path remains separate. Targeted isolated PostgreSQL test passed, including 10 retries, one sale, 1250 piastres, 0 remaining. The initial extended run passed 26 pytest cases but its browser saw newer code against the earlier schema and failed on missing counter_binding. Readiness now checks both new relations. Repeat on a frozen source tree. Next gate, consume requests through the staged counter. See ADR 002 for rollback.
+
+## 2 January 2027, Cairo · batch 0
+
+Base 7c2e83e766a550e3c300b7be2385ba553cb0e754 on feat/hybrid-workspace. Verified 141 blobs against GitHub in a clean checkout. Five commits ahead of dev/counter-integrity, zero behind, 39 changed paths. Last five in reverse order 7c2e83e, 522238f, 4646435, de1cc71 and c4b53eb. [Windows baseline](https://github.com/mostafa0155130120-dotcom/stocklith/actions/runs/53316868883) green. GitHub deployments and environments endpoints unavailable through this connector. No deployment was visible in the dedicated Vercel lab at preflight.
+
+Linux, Python 3.12, pgserver PostgreSQL 16.2, headless Chromium. Checked .github/workflows/checks.yml, built both clients, ran lint, typecheck, Ruff, mypy and 19 desktop unit tests successfully. The original scripts/check_hybrid.py --browser passed 26 tests, browser scenarios and cloud restore. See [the authority decision and matrix](COUNTER_AUTHORITY.md). The new test_counter_last_unit on the unmodified source returned 200 with an immediate 1250-piastre debit instead of 202. This red test is intentional in the baseline commit. No migration or customer access. Next, prevent direct cloud writes to linked shops.
+
 # Stocklith • feat/hybrid-workspace
 
 ## 2 January 2027 • hybrid lab and counter QA

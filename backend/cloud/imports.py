@@ -313,6 +313,9 @@ def routes(api, user):
         with user(r) as (c, u):
             permit(u, "owner", "manager")
             lock(c, u)
+            from .authority import unlinked
+
+            unlinked(c)
             branch(c, x.branch)
             job = one(c, "select * from imports where id=%s and actor=%s for update", i, u["id"])
             require(job, "المعاينة غير متاحة", 404)
