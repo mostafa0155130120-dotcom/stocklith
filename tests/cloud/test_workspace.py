@@ -671,3 +671,29 @@ def test_pending_permissions_and_cancel():
     assert d.post("/v1/sync/next", json={}).json() == {}
     assert [q["status"] for q in a.get("/v1/requests").json()] == ["rejected", "cancelled"]
     assert a.get("/v1/products?b=" + a.b).json()[0]["qty"] == 5
+
+
+def test_mixed_employee_identity_and_device_freshness():
+    a, b = account(), account()
+    name = uid()
+    staff = []
+    for shop in (a, b):
+        device = shop.post("/v1/devices?counter=true&name=qa&b=" + shop.b, json={}).json()
+        assert shop.get("/v1/counter").json()["seen"] is None
+        creds = dict(login=name, password=uid())
+        shop.post("/v1/staff", json=dict(creds, role="seller")).raise_for_status()
+        assert shop.post("/v1/staff", json=dict(creds, role="viewer")).status_code == 409
+        assert client().post("/v1/login", json=creds).status_code == 401
+        signed = client()
+        creds["shop_id"] = device["shop"]
+        signed.post("/v1/login", json=creds).raise_for_status()
+        assert signed.get("/v1/me").json()["shop"] == device["shop"]
+        d = client()
+        d.headers.update({"authorization": "Bearer " + device["token"], "x-shop": device["shop"]})
+        d.get("/v1/sync/pull").raise_for_status()
+        assert signed.get("/v1/counter").json()["seen"]
+        staff.append(creds)
+    assert (
+        client().post("/v1/login", json=dict(staff[0], shop_id=staff[1]["shop_id"])).status_code
+        == 401
+    )

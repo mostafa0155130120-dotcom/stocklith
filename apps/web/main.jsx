@@ -108,7 +108,8 @@ const statusNames = {
   cancelled: "ملغي",
 };
 function Requests({ run, refresh, reload, busy }) {
-  const [rows, update] = state([]),
+  const [info, status] = state({}),
+    [rows, update] = state([]),
     [failed, fail] = state(false),
     [skip, more] = state(0);
   effect(() => {
@@ -117,8 +118,12 @@ function Requests({ run, refresh, reload, busy }) {
     async function fetchRequests() {
       try {
         if (!document.hidden) {
-          const items = await api("requests?offset=" + skip);
+          const [items, latest] = await Promise.all([
+            api("requests?offset=" + skip),
+            api("counter"),
+          ]);
           if (!closed) {
+            status(latest);
             update(items);
             fail(false);
           }
@@ -137,6 +142,17 @@ function Requests({ run, refresh, reload, busy }) {
   return (
     <section className="panel" aria-label="طلبات الكاشير">
       <b>طلبات الكاشير</b>
+      <p>
+        {info.enabled === false
+          ? "الربط متوقف"
+          : info.seen
+            ? "آخر اتصال بالكاشير · " + fmt(info.seen)
+            : "لم يتأكد اتصال الكاشير"}{" "}
+        · طلبات معلّقة {info.pending ?? "…"}{" "}
+      </p>
+      {info.last_posted && (
+        <small>آخر حركة مؤكدة · {fmt(info.last_posted)}</small>
+      )}
       <p>الرصيد من آخر مزامنة. الطلب المعلّق لا يحجز الكمية ولا يصدر إيصالًا.</p>
       {failed && (
         <p role="alert">تعذّر تحديث الطلبات. راجع حالة الطلب قبل تكراره.</p>
@@ -178,7 +194,8 @@ function Requests({ run, refresh, reload, busy }) {
   );
 }
 function Login({ run, busy, config }) {
-  let [signup, toggle] = state(false);
+  let [signup, toggle] = state(false),
+    [employee, staff] = state(false);
   return (
     <div className="login">
       <Brand />
@@ -196,6 +213,14 @@ function Login({ run, busy, config }) {
           });
         }}
       >
+        {!signup && (
+          <button type="button" onClick={() => staff(!employee)}>
+            {employee ? "دخول المالك أو حساب قديم" : "دخول موظف برقم المحل"}
+          </button>
+        )}
+        {!signup && employee && (
+          <Field name="shop_id" label="رقم المحل" required />
+        )}
         {signup && <Field label="اسم المحل" name="shop" required />}
         {signup && config.signup === "invite" && (
           <Field
@@ -1165,6 +1190,11 @@ function App() {
                   )}
                 </div>
               ))}
+              {(me.counter || config.signup === "invite") && (
+                <p>
+                  رقم المحل لدخول الموظفين الجدد <bdi dir="ltr">{me.shop}</bdi>
+                </p>
+              )}
               <form
                 className="tools"
                 onSubmit={(e) => {

@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from psycopg.errors import UniqueViolation
 from .store import db, one, digest, password, scope, permit, post, branch, lock, event
 from . import authority
-from .domain import require, Identity, Signup, Command, Member
+from .domain import require, Login, Signup, Command, Member
 
 
 def create_app():
@@ -88,7 +88,7 @@ def create_app():
             else:
                 u = one(
                     c,
-                    "select u.id,u.shop,u.role,u.login from users u join sessions s on s.uid=u.id where s.token=%s and s.expires>now() and u.active for share",
+                    "select u.id,u.shop,u.role,coalesce(u.staff_login,u.login) login from users u join sessions s on s.uid=u.id where s.token=%s and s.expires>now() and u.active for share",
                     digest(r.cookies.get("stock", "")),
                 )
             require(u, "سجّل الدخول", 401)
@@ -119,6 +119,8 @@ def create_app():
                     and to_regclass('stock.sync_conflicts') is not null
                     and to_regclass('stock.counter_binding') is not null
                     and to_regclass('stock.counter_requests') is not null
+                    and exists(select 1 from information_schema.columns where table_schema='stock'
+                                and table_name='users' and column_name='staff_login')
                     and exists (select 1 from information_schema.columns where table_schema='stock'
                                 and table_name='imports' and column_name='review') as ready""",
                 )["ready"],
@@ -178,9 +180,21 @@ def create_app():
             return session(c, res, i)
 
     @api.post("/v1/login")
-    def login(x: Identity, res: Response):
+    def login(x: Login, res: Response):
         with db() as c:
-            u = one(c, "select * from users where login=%s and active", x.login.casefold())
+            if x.shop_id is not None:
+                u = one(
+                    c,
+                    "select id,password from users where shop=%s and staff_login=%s and active and role<>'owner'",
+                    x.shop_id,
+                    x.login.casefold(),
+                )
+            else:
+                u = one(
+                    c,
+                    "select id,password from users where login=%s and staff_login is null and active",
+                    x.login.casefold(),
+                )
             stored = u["password"] if u else "0" * 32 + ":" + "0" * 128
             require(
                 hmac.compare_digest(password(x.password, stored.split(":")[0]), stored) and u,
@@ -215,9 +229,18 @@ def create_app():
         with user(r) as (c, u):
             permit(u, "owner")
             uid = uuid4()
+            scoped = os.getenv("STOCK_SIGNUP") == "invite" or bool(authority.binding(c))
+            label = x.login.casefold()
             c.execute(
-                "insert into users values(%s,%s,%s,%s,%s,true)",
-                (uid, u["shop"], x.login.casefold(), password(x.password), x.role),
+                "insert into users(id,shop,login,password,role,active,staff_login) values(%s,%s,%s,%s,%s,true,%s)",
+                (
+                    uid,
+                    u["shop"],
+                    str(uid) if scoped else label,
+                    password(x.password),
+                    x.role,
+                    label if scoped else None,
+                ),
             )
             return {"id": uid}
 
@@ -228,7 +251,8 @@ def create_app():
             return dict(
                 sequence=one(c, "select seq from shops where id=%s", u["shop"])["seq"],
                 users=c.execute(
-                    "select id,login,role,active from users where shop=%s", (u["shop"],)
+                    "select id,coalesce(staff_login,login) login,role,active,staff_login is not null scoped from users where shop=%s",
+                    (u["shop"],),
                 ).fetchall(),
                 conflicts=c.execute("""select device,command,kind,reason,seen,count(*) over() as total
                     from sync_conflicts order by seen desc,device,command limit 25""").fetchall(),
@@ -255,6 +279,7 @@ def create_app():
             require(0 < len(name.strip()) <= 80)
             lock(c, u)
             authority.unlinked(c)
+            require(os.getenv("STOCK_SIGNUP") != "invite", "محل واحد في التجربة", 409)
             b = uuid4()
             c.execute("insert into branches values(%s,%s,%s)", (u["shop"], b, name.strip()))
             c.execute(

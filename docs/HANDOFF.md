@@ -1,5 +1,11 @@
 # Stocklith • feat/counter-authority
 
+## 2 January 2027, Cairo · batch 4 · scoped employee names
+
+Starting 97a6bcb ([Windows CI](https://github.com/mostafa0155130120-dotcom/stocklith/actions/runs/53345614468) passed). New web staff in the invite lab and explicitly linked shops now use Shop ID and login. An additive staff_login column and partial unique index allow the same name at two shops. Existing users retain their login. New employee rows use an internal UUID and never authenticate in the global path. The team panel displays Shop ID. /v1/counter returns last contact, last confirmed event time, credential availability and a user-filtered pending count. UI distinguishes these timestamps. Existing role presets remain, individual entitlements and Windows offline identity are open gates.
+
+Linux targeted PYTEST_ADDOPTS="-k mixed_employee" python scripts/check_hybrid.py passed one two-shop test covering duplicate names, no global access, cross-shop password denial and counter contact. Both builds, lint, typing, Ruff and 19 unit tests passed. Lab migrations applied to the two known synthetic shops only. Do not drop the column or deploy an earlier authentication service once employee enrollment starts. Use the same schema and freeze logins before restoring. Staging on 97a6bcb also reconciled the second tenant's purchase, repricing and original-price return to 12 units and EGP 251. Next, verify extended tests on this revision and remote isolation after rollout.
+
 ## 2 January 2027, Cairo · batch 3 · private web lab
 
 Starts at f023d01 on feat/counter-authority. apps/web/main.jsx now shows waiting, in-progress, rejected, cancelled and issued states with the linked receipt number, and only offers supported commands after explicit single-counter assignment. Disposable enrollment only. An owner can assign one blank lab device and cannot switch the writer back by revoking it. Signup is disabled by default, the hosted lab requires a synthetic owner email and a single-use invitation. backend/cloud/{app,domain,sync}.py and schema.sql add invitation redemption in the account transaction, plus API-only serving. Static packaging in scripts/stage_web.py uses an allowlist. Do not deploy to a real shop.

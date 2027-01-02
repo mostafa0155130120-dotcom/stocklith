@@ -106,6 +106,23 @@ def issued_by(c, u, cmd):
 
 
 def routes(api, user):
+    @api.get("/v1/counter")
+    def freshness(r: Request):
+        with user(r) as (c, u):
+            return (
+                one(
+                    c,
+                    """select s.seen,d.active and d.expires>now() enabled,
+              (select max(posted) from events) last_posted,
+              (select count(*) from counter_requests where status in ('waiting','executing') and (actor=%s or %s)) pending
+              from counter_binding b join devices d on (d.shop,d.id)=(b.shop,b.device)
+              left join sync_status s on (s.shop,s.device)=(b.shop,b.device)""",
+                    u["id"],
+                    u["role"] == "owner",
+                )
+                or {}
+            )
+
     @api.get("/v1/requests")
     def requests(r: Request, offset: int = 0):
         with user(r) as (c, u):
