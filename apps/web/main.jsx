@@ -38,6 +38,7 @@ const labels = {
   transfer: "تحويل",
   import: "استيراد",
   alias: "اسم بديل",
+  category: "تعديل القسم",
   branch: "فتح فرع",
 };
 const money = (n) =>
@@ -51,15 +52,19 @@ const fmt = (d) =>
     timeStyle: "short",
   });
 const id = () => crypto.randomUUID();
+let account;
 async function api(path, body) {
   const raw = body instanceof File;
+  const headers = account ? { "X-Stock-Account": account } : {};
   let r = await fetch(
     "/v1/" + path,
     body === undefined
-      ? {}
+      ? { headers }
       : {
           method: "POST",
-          headers: raw ? {} : { "Content-Type": "application/json" },
+          headers: raw
+            ? headers
+            : { ...headers, "Content-Type": "application/json" },
           body: raw ? body : JSON.stringify(body),
         },
   );
@@ -167,11 +172,19 @@ function App() {
         if (r.status === 401) return set(false);
         if (!r.ok) throw Error("تعذر الاتصال");
         let m = await r.json();
+        account = m.id;
         set(m);
         branch(m.branches[0].id);
         if (!["manager", "owner"].includes(m.role)) go(1);
       })
       .catch((e) => err(e.message));
+  }, []);
+  effect(() => {
+    const recheck = () => {
+      if (account && !document.hidden) api("me").catch((e) => err(e.message));
+    };
+    document.addEventListener("visibilitychange", recheck);
+    return () => document.removeEventListener("visibilitychange", recheck);
   }, []);
   effect(() => {
     if (!b) return;
@@ -320,6 +333,34 @@ function App() {
       say((c) => [...c, { text, ...d }]);
     });
   }
+  function resume(d) {
+    choose(d.review.choices || {});
+    correct(d.review.categories || {});
+    preview(d);
+  }
+  function reviewPage(start, focus) {
+    run(async () => {
+      const d = await api(
+        "imports/" + job.id + "?start=" + start + "&focus=" + focus,
+      );
+      if (d.review.revision !== job.review.revision)
+        throw Error("المعاينة اتغيرت، افتحها من جديد");
+      preview(d);
+    });
+  }
+  function saveReview() {
+    run(async () => {
+      const review = await api("imports/" + job.id + "/review", {
+        choices,
+        categories,
+        revision: job.review.revision || 0,
+      });
+      preview({ ...job, review });
+      choose(review.choices);
+      correct(review.categories);
+      reload((v) => v + 1);
+    });
+  }
   function approval() {
     run(async () => {
       let include = [],
@@ -329,6 +370,7 @@ function App() {
       const receipt = await api("imports/" + job.id, {
         confirm: true,
         branch: b,
+        revision: job.review.revision || 0,
         include,
         skip,
         categories,
@@ -600,9 +642,7 @@ function App() {
                     key={d.id}
                     onClick={() =>
                       run(async () => {
-                        choose({});
-                        correct({});
-                        preview(await api("imports/" + d.id));
+                        resume(await api("imports/" + d.id));
                       })
                     }
                   >
@@ -665,7 +705,7 @@ function App() {
                     const names = Object.fromEntries(values);
                     if (Object.keys(names).length !== values.length)
                       throw Error("عناوين مكررة");
-                    preview(
+                    resume(
                       await api(
                         "preview?mapping=" +
                           encodeURIComponent(JSON.stringify(names)),
@@ -683,11 +723,57 @@ function App() {
                   · مسجل {job.counts.existing || 0} · غير صالح{" "}
                   {job.counts.invalid || 0}
                 </p>
+                <details>
+                  <summary>الأعمدة المقروءة</summary>
+                  {job.mappings.map((m) => (
+                    <p key={m.sheet}>
+                      {m.sheet} ·{" "}
+                      {Object.entries(m.columns)
+                        .map(([key, label]) => label + " ← " + key)
+                        .join("، ")}
+                    </p>
+                  ))}
+                </details>
+                <p>
+                  اقتراحات الموديل والتعارضات محتاجة اختيار يدوي. الاعتماد يشمل
+                  كل الصفحات حتى لو بتعرض المراجعة بس.
+                </p>
+                <div className="tools">
+                  <button
+                    disabled={busy}
+                    onClick={() => reviewPage(0, !job.focus)}
+                  >
+                    {job.focus
+                      ? "كل الصفوف"
+                      : "مراجعة التصنيفات والتعارضات (" + job.flagged + ")"}
+                  </button>
+                  <button disabled={busy} onClick={saveReview}>
+                    حفظ المراجعة
+                  </button>
+                  <button
+                    disabled={busy}
+                    onClick={() => {
+                      preview(null);
+                      reload((v) => v + 1);
+                    }}
+                  >
+                    إغلاق المعاينة
+                  </button>
+                </div>
+                <small role="status">
+                  {job.review.revision &&
+                  JSON.stringify(choices) ===
+                    JSON.stringify(job.review.choices) &&
+                  JSON.stringify(categories) ===
+                    JSON.stringify(job.review.categories)
+                    ? "المراجعة محفوظة"
+                    : "احفظ اختياراتك قبل إغلاق المعاينة"}
+                </small>
                 <div className="scroll">
                   <table>
                     <tbody>
-                      {job.rows.map((row, i) => {
-                        let n = i + job.offset,
+                      {job.rows.map((row) => {
+                        let n = row.index,
                           x = row.item || row.raw;
                         return (
                           <tr key={n}>
@@ -697,13 +783,28 @@ function App() {
                                 disabled={
                                   !["ready", "conflict"].includes(row.status)
                                 }
-                                checked={choices[n] ?? row.status === "ready"}
+                                aria-label={"اختيار " + row.source}
+                                checked={
+                                  choices[n] ??
+                                  (row.status === "ready" &&
+                                    row.suggested !== "local_model")
+                                }
                                 onChange={(e) =>
                                   choose({ ...choices, [n]: e.target.checked })
                                 }
                               />
                             </td>
-                            <td>{row.source}</td>
+                            <td>
+                              {row.source}
+                              <details>
+                                <summary>المصدر</summary>
+                                {Object.entries(row.raw).map(([k, v]) => (
+                                  <div key={k}>
+                                    {k} · {v}
+                                  </div>
+                                ))}
+                              </details>
+                            </td>
                             <td>
                               {x.code} {x.name}
                             </td>
@@ -756,20 +857,11 @@ function App() {
                     <button
                       key={n}
                       disabled={
-                        job.offset + n < 0 || job.offset + n >= job.total
+                        busy ||
+                        job.offset + n < 0 ||
+                        job.offset + n >= job.filtered
                       }
-                      onClick={() =>
-                        run(async () =>
-                          preview(
-                            await api(
-                              "imports/" +
-                                job.id +
-                                "?start=" +
-                                (job.offset + n),
-                            ),
-                          ),
-                        )
-                      }
+                      onClick={() => reviewPage(job.offset + n, job.focus)}
                     >
                       {n < 0 ? "السابق" : "التالي"}
                     </button>
@@ -874,6 +966,25 @@ function App() {
                 الأجهزة للتجربة في بيئة اختبار فقط. الربط مع بيانات المحل
                 الفعلية غير مفعّل.
               </small>
+              {data?.conflicts?.length > 0 && (
+                <details>
+                  <summary>
+                    حركات لم تتأكد مزامنتها ({data.conflicts[0].total})
+                  </summary>
+                  <p>
+                    آخر ٢٥ تعارض. راجع سجل الجهاز والإيصال قبل أي تصحيح. ما
+                    تعيدش تسجيل الحركة برقم جديد.
+                  </p>
+                  {data.conflicts.map((c, i) => (
+                    <p key={i}>
+                      {data.devices.find((d) => d.id === c.device)?.name} ·{" "}
+                      {labels[c.kind]} · {fmt(c.seen)}
+                      <br />
+                      {c.reason} · <small dir="ltr">{c.command}</small>
+                    </p>
+                  ))}
+                </details>
+              )}
               {[...(data?.users || []), ...(data?.devices || [])].map((x) => (
                 <div className="row" key={x.id}>
                   <p>
@@ -1024,6 +1135,11 @@ function App() {
                     {me.name} · #{modal.receipt.seq} ·{" "}
                     {fmt(modal.receipt.posted)}
                   </p>
+                  {p.category && (
+                    <p>
+                      القسم السابق {p.old_category} · القسم الجديد {p.category}
+                    </p>
+                  )}
                   {p.lines?.map((l) => (
                     <div key={l.product}>
                       <p>
@@ -1036,14 +1152,9 @@ function App() {
                         <button
                           onClick={() =>
                             run(async () => {
-                              const rows = await api(
-                                "products?b=" +
-                                  b +
-                                  "&q=" +
-                                  encodeURIComponent(l.name),
+                              const x = await api(
+                                "products/" + l.product + "?b=" + b,
                               );
-                              let x = rows.find((x) => x.id === l.product);
-                              if (!x) throw Error("راجع الصنف");
                               operation(x, "return", modal.receipt.command);
                             })
                           }
@@ -1094,6 +1205,7 @@ function App() {
                             "price",
                             "transfer",
                             "alias",
+                            "category",
                           ].map((k) => (
                             <option key={k} value={k}>
                               {labels[k]}
@@ -1101,7 +1213,7 @@ function App() {
                           ))}
                         </select>
                       )}
-                      {!["alias", "price"].includes(modal.kind) && (
+                      {!["alias", "price", "category"].includes(modal.kind) && (
                         <Field
                           name="qty"
                           label={
@@ -1132,6 +1244,15 @@ function App() {
                             required
                           />
                         </>
+                      )}
+                      {modal.kind === "category" && (
+                        <Field
+                          label="القسم الجديد"
+                          name="reference"
+                          maxLength={80}
+                          defaultValue={modal.x.category}
+                          required
+                        />
                       )}
                       {modal.kind === "alias" && (
                         <Field label="الاسم البديل" name="reference" required />

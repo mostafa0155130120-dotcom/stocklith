@@ -403,3 +403,205 @@ def test_exact_code_and_partial_search():
     assert [v["id"] for v in find(" ab20 ")] == [x]
     assert len(find("ab2")) == len(find("تيل")) == 2
     assert not find("ab20", 1)
+
+
+def test_review_resume_scope_and_revision(monkeypatch):
+    from backend.cloud import models
+
+    a, b = account(), account()
+    monkeypatch.setattr(models, "infer", lambda task, data: {"101": "الفرامل"})
+    raw = (
+        "name,code,qty\n" + "".join(f"فلتر زيت,F{i},2\n" for i in range(101)) + "Widget,W1,7"
+    ).encode()
+    preview = a.post("/v1/preview", content=raw).json()
+    url = "/v1/imports/" + preview["id"]
+    assert preview["mappings"][0]["columns"]["qty"] == "qty"
+    focused = a.get(url + "?focus=true").json()
+    assert focused["flagged"] == 1 and focused["rows"][0]["index"] == 101
+    assert focused["rows"][0]["suggested"] == "local_model"
+    assert focused["rows"][0]["raw"]["name"] == "Widget"
+    edits = dict(choices={"0": False, "101": True}, categories={"101": "قسم خاص"})
+    save = url + "/review"
+    assert b.post(save, json=edits).status_code == 404
+    assert a.post(save, json=dict(choices={"-1": True})).status_code == 400
+    saved = a.post(save, json=edits).json()
+    assert saved == dict(revision=1, **edits)
+    assert a.get(url + "?start=100").json()["review"] == saved
+    assert a.post("/v1/preview", content=raw).json()["review"] == saved
+    assert a.post(save, json=edits).status_code == 409
+    assert not a.get("/v1/export").json()["events"]
+    approval = dict(
+        branch=a.b, confirm=True, skip=[0], include=[101], categories=edits["categories"]
+    )
+    assert a.post(url, json=approval).status_code == 409
+    approval.update(revision=1)
+    result = a.post(url, json=approval).json()
+    assert result["payload"]["count"] == 101
+    assert a.post(url, json=approval).json() == result
+    assert a.post(save, json=dict(revision=1, **edits)).status_code == 409
+    assert a.get("/v1/products?b=" + a.b + "&q=W1").json()[0]["category"] == "قسم خاص"
+    assert not b.get("/v1/export").json()["events"]
+
+
+def test_model_suggestion_requires_opt_in(monkeypatch):
+    from backend.cloud import models
+
+    monkeypatch.setattr(models, "infer", lambda task, data: {"0": "الفرامل"})
+    a = account()
+    preview = a.post("/v1/preview", content=b"name,code\nWidget,1\nFilter,2").json()
+    assert (
+        a.post("/v1/imports/" + preview["id"], json=dict(branch=a.b, confirm=True)).json()[
+            "payload"
+        ]["count"]
+        == 1
+    )
+    assert [p["code"] for p in a.get("/v1/export").json()["products"]] == ["2"]
+
+
+def test_category_audit_and_stale_tab():
+    a, b = account(), account()
+    pid = add(a)
+    aid = a.get("/v1/me").json()["id"]
+    stale = {"X-Stock-Account": aid}
+    assert b.get("/v1/export", headers=stale).status_code == 401
+    assert b.post("/v1/preview", headers=stale, content=b"name\nWidget").status_code == 401
+    assert b.post("/v1/logout", headers=stale, json={}).status_code == 401
+    assert b.get("/v1/me").is_success
+    assert b.get("/v1/products/" + pid + "?b=" + b.b).status_code == 404
+    url = "/v1/products/" + pid + "?b=" + a.b
+    old = a.get(url).json()
+    data = dict(
+        id=uid(),
+        kind="category",
+        branch=a.b,
+        confirm=True,
+        reference="قسم تجريبي",
+        lines=[line(pid, 0)],
+    )
+    receipt = a.post("/v1/commands", json=data).json()
+    assert receipt["payload"]["old_category"] == old["category"]
+    assert a.post("/v1/commands", json=data).json() == receipt
+    assert a.post("/v1/commands", json=dict(data, id=uid())).status_code == 409
+    current = a.get(url).json()
+    assert current["category"] == data["reference"] and current["version"] == 2
+    assert current["qty"] == old["qty"] and current["rev"] == old["rev"]
+    for c in (a, b):
+        row = c.post("/v1/preview", content="name,code\nتيل فرامل,VX".encode()).json()["rows"][0]
+        assert (row["item"]["category"] == data["reference"]) == (c is a)
+
+
+def test_device_branch_and_tenant_binding():
+    a, b = account(), account()
+    x, y = add(a), add(b)
+    pair = a.post("/v1/devices?b=" + a.b + "&name=Fixture", json={}).json()
+    worker = client()
+    worker.headers.update(
+        {"authorization": "Bearer " + pair["token"], "x-shop": b.get("/v1/me").json()["shop"]}
+    )
+    assert worker.get("/v1/sync/snapshot").status_code == 401
+    worker.headers.update({"x-shop": pair["shop"]})
+    dest = a.post("/v1/branches?name=Another", json={}).json()["id"]
+    batch = [
+        dict(id=uid(), branch=branch, kind="sale", lines=[line(pid, 1)], confirm=True)
+        for branch, pid in [(dest, x), (a.b, y)]
+    ]
+    out = worker.post("/v1/sync/push", json={"commands": batch}).json()
+    assert len(out["conflicts"]) == 2 and not out["ack"]
+    a.post("/v1/revoke/" + pair["id"], json={}).raise_for_status()
+    assert (
+        worker.post("/v1/sync/push", json={"commands": [dict(batch[0], branch=a.b)]}).status_code
+        == 401
+    )
+    for c in (a, b):
+        assert c.get("/v1/products?b=" + c.b).json()[0]["qty"] == 5
+
+
+def test_query_route_fallback_and_no_confirmation(monkeypatch):
+    from backend.cloud import models
+    import httpx
+
+    calls = []
+
+    def model(url, **kw):
+        assert url == "http://127.0.0.1:11434/api/generate"
+        assert not kw["trust_env"] and not kw["follow_redirects"]
+        calls.append(kw["json"]["model"])
+        if calls[-1] == "qwen3.5:2b":
+            raise httpx.ConnectError("offline")
+        return httpx.Response(
+            200, request=httpx.Request("POST", url), json={"response": '{"query":"تيل"}'}
+        )
+
+    monkeypatch.setattr(models.httpx, "post", model)
+    monkeypatch.setenv("STOCK_QUERY_MODEL", "qwen3.5:2b,qwen3.5:4b")
+    monkeypatch.setenv("STOCK_CATEGORIES_MODEL", "qwen3.5:4b,unknown")
+    assert not models.route("categories")
+    assert not models.local_query("فتيل")
+    a = account()
+    add(a)
+    thread = uid()
+
+    def ask(text):
+        return a.post("/v1/ask", json=dict(text=text, branch=a.b, thread=thread)).json()
+
+    calls.clear()
+    match = ask("محتاج تيل لعربية مجهولة تماما")
+    assert calls == ["qwen3.5:2b", "qwen3.5:4b"]
+    assert match["route"] == "local_suggestion" and not match["ids"]
+    assert not ask("بكام اتنين منه")["ids"]
+    assert not ask("تيل 2032")["ids"]
+    assert "لم يتغير" in ask("بيعلي اتنين من التيل")["answer"]
+    assert len(calls) == 2
+    assert len(a.get("/v1/export").json()["events"]) == 1
+
+
+def test_egyptian_fitment_and_numeric_code():
+    a = account()
+
+    def put(code, title, vehicle):
+        return send(
+            a,
+            "add",
+            item=dict(code=code, name=title, qty=2, price="140.25", attrs={"vehicle": vehicle}),
+        ).json()["payload"]["lines"][0]["product"]
+
+    left = put("L-9", "فانوس خلفي شمال", "كورولا")
+    put("L90", "فانوس خلفي يمين", "كورولا")
+    put("F2", "فانوس خلفي شمال", "فيرنا")
+    numeric = put("125", "فلتر زيت", "لانوس")
+    thread = uid()
+
+    def ask(text):
+        return a.post("/v1/ask", json=dict(text=text, branch=a.b, thread=thread)).json()
+
+    assert ask("عندك فانوس ورا شمال للكورولا؟")["ids"] == [left]
+    assert "280.50" in ask("طب بكام اتنين منه دلوقتي؟")["answer"]
+    for code, pid in [("١٢٥", numeric), ("L9", left), ("L-9", left)]:
+        result = ask("بكام كود " + code)
+        assert result["ids"] == [pid] and "×" not in result["answer"]
+    assert not ask("فانوس ورا شمال لسيفيك")["ids"]
+
+
+def test_pending_conflict_survives_unrelated_ack():
+    a, b = account(), account()
+    x, y = add(a, "S1"), add(a, "S2")
+    d = a.post("/v1/devices?b=" + a.b + "&name=Review", json={}).json()
+    worker = client()
+    worker.headers.update({"authorization": "Bearer " + d["token"], "x-shop": d["shop"]})
+
+    def sale(pid, v):
+        return dict(id=uid(), branch=a.b, kind="sale", confirm=True, lines=[line(pid, 1, v)])
+
+    def push(*commands):
+        return worker.post("/v1/sync/push", json={"commands": commands}).json()
+
+    later = sale(x, 2)
+    assert push(later)["conflicts"]
+    assert push(later)["conflicts"]
+    assert push(sale(y, 1))["ack"]
+    team = a.get("/v1/team").json()
+    assert team["devices"][0]["last_conflicts"] == 0
+    assert len(team["conflicts"]) == 1 and team["conflicts"][0]["command"] == later["id"]
+    assert not b.get("/v1/team").json()["conflicts"]
+    assert len(push(sale(x, 1), later)["ack"]) == 2
+    assert not a.get("/v1/team").json()["conflicts"]

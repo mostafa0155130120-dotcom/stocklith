@@ -70,7 +70,13 @@ def local_groups(logs, since):
         yield batch
 
 
-def command(rows, state):
+def piastres(value):
+    amount = Decimal(str(value)) * 100
+    check(amount == amount.to_integral_value(), "Fractional piastres require review")
+    return int(amount)
+
+
+def command(rows, state, bills):
     row = rows[0]
     kind = {
         "بيع": "sale",
@@ -94,6 +100,12 @@ def command(rows, state):
         occurred_at=row.get("occurredAt") or row["time"],
     )
     if kind == "purchase":
+        bill = bills.get(row["id"])
+        check(
+            bill and bill["key"] == row["invoice"] and not bill.get("reversed"),
+            "Purchase record unavailable",
+        )
+        check(not bill.get("adjustment"), "Adjusted purchase requires reconciliation")
         parts = row.get("invoice", "").partition("/")
         check(parts[0] and parts[2], "Supplier reference missing")
         cmd.update(supplier=parts[0], reference=parts[2])
@@ -113,7 +125,16 @@ def command(rows, state):
             n = (after["qty"] - before["qty"]) * (-1 if kind == "sale" else 1)
             check(n > 0, "Invalid quantity")
         line = dict(product=ref["cloud"], version=ref["rev"], price_version=ref["price_rev"], qty=n)
+        if kind in ("purchase", "sale", "return"):
+            check(
+                e.get("unit") is not None
+                and e.get("settledQty") == n
+                and e.get("lineTotal") is not None
+                and piastres(e["unit"]) * n == piastres(e["lineTotal"]),
+                "Local amount mismatch",
+            )
         if kind == "price":
+            piastres(after["price"])
             line["cost"] = str(after["price"])
         if kind == "purchase":
             line["cost"] = str(e["unit"])
@@ -123,6 +144,40 @@ def command(rows, state):
             )
         cmd["lines"].append(line)
     return cmd
+
+
+def verify_receipt(cmd, rows, result):
+    ack = result.get("ack")
+    check(
+        not result.get("conflicts") and ack and len(ack) == 1 and ack[0]["id"] == cmd["id"],
+        "Movement needs reconciliation",
+    )
+    payload = ack[0]["payload"]
+    lines = payload.get("lines", [])
+    check(
+        payload.get("branch") == cmd["branch"] and len(lines) == len(rows),
+        "Receipt scope or size mismatch",
+    )
+    kind = cmd["kind"]
+    total = 0
+    for e, sent, received in zip(rows, cmd["lines"], lines, strict=True):
+        check(
+            received.get("product") == sent["product"]
+            and received.get("qty") == sent["qty"]
+            and received.get("before") == e["before"]["qty"]
+            and received.get("after") == e["after"]["qty"],
+            "Receipt mismatch",
+        )
+        if kind in ("sale", "return", "purchase"):
+            unit = piastres(e["unit"])
+            check(
+                received.get("cost" if kind == "purchase" else "price") == unit,
+                "Receipt unit mismatch",
+            )
+            total += unit * sent["qty"]
+        if kind == "price":
+            check(received.get("price") == piastres(e["after"]["price"]), "Price mismatch")
+    check(payload.get("total") == total, "Receipt total mismatch")
 
 
 worker_lock = threading.Lock()
@@ -191,22 +246,20 @@ def exchange(s, http, pair):
         # New sales can arrive during any round-trip. Never pull over those sales.
         pending = {i: deepcopy(e) for i, e in s.logs.items() if i > state["local"]}
         for rows in local_groups(pending, state["local"]):
-            cmd = command(rows, state)
+            check(
+                rows[0]["id"] == state["local"] + 1
+                and all(e["id"] == rows[0]["id"] + j for j, e in enumerate(rows)),
+                "Gap in local journal",
+            )
+            cmd = command(rows, state, s.bills)
             with network():
                 ack = http.post("/v1/sync/push", json={"commands": [cmd]}).raise_for_status().json()
             check(all(s.logs.get(row["id"]) == row for row in rows), "Journal changed during sync")
-            check(
-                len(ack["ack"]) == 1 and ack["ack"][0]["id"] == cmd["id"],
-                str(ack.get("conflicts", "review")),
-            )
+            verify_receipt(cmd, rows, ack)
             if cmd["kind"] == "sale" and rows[0].get("group"):
                 state["sales"][rows[0]["group"]] = cmd["id"]
-            for e, line in zip(rows, ack["ack"][0]["payload"]["lines"], strict=True):
+            for e in rows:
                 ref = state["items"][str(e["after"]["id"])]
-                check(
-                    line["product"] == ref["cloud"] and line["after"] == e["after"]["qty"],
-                    "Receipt mismatch",
-                )
                 ref["local"] = e["after"]["rev"]
                 if cmd["kind"] != "price":
                     ref["rev"] += 1
@@ -220,6 +273,12 @@ def exchange(s, http, pair):
                 .raise_for_status()
                 .json()
             )
+        check(
+            (feed["shop"], feed["branch"]) == (state["shop"], state["branch"])
+            and state["cursor"] <= feed["cursor"] <= feed["high"],
+            "Feed mismatch",
+        )
+        check(max(s.logs, default=0) >= state["local"], "Incomplete local journal")
         if saved and feed["high"] == state["cursor"]:
             return state
         with network():
@@ -229,7 +288,7 @@ def exchange(s, http, pair):
         check(max(s.logs, default=0) == state["local"], "Local journal is incomplete")
         check(
             (snap["shop"], snap["branch"]) == (state["shop"], state["branch"])
-            and snap["cursor"] >= state["cursor"],
+            and snap["cursor"] >= feed["high"],
             "Snapshot mismatch",
         )
         mapping = {x["cloud"]: int(i) for i, x in state["items"].items()}

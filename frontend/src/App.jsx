@@ -147,6 +147,7 @@ function App() {
     bottom = useRef(),
     timer = useRef(),
     context = useRef([]),
+    selectedContext = useRef(null),
     seq = useRef(0);
   useEffect(() => {
     for (const key of ["darkMode", "largeMode"])
@@ -332,7 +333,7 @@ function App() {
       .then(Y)
       .catch(() => Y([]));
     approval.current = null;
-    context.current = [x.id];
+    selectedContext.current = context.current = [x.id];
     let arr = [x.id, ...recent.filter((id) => id !== x.id)].slice(0, 12);
     localStorage["recent:" + info.draftId] = JSON.stringify(arr);
     U(arr);
@@ -357,7 +358,7 @@ function App() {
               " • الرصيد " +
               (e.after.qty ?? "؟"),
       );
-      context.current = [e.after.id];
+      selectedContext.current = context.current = [e.after.id];
       approval.current = null;
       M((prev) =>
         prev.map((m) => ({
@@ -402,6 +403,7 @@ function App() {
         thread: topic.current,
         continue: true,
         context: context.current,
+        contextIsSelection: selectedContext.current === context.current,
         token: approval.current,
       });
       approval.current = m.token || null;
@@ -420,7 +422,7 @@ function App() {
   }
 
   function choose(x, m) {
-    context.current = [x.id];
+    selectedContext.current = context.current = [x.id];
     approval.current = null;
     if (m.op === "اسم") {
       open(x);
@@ -984,7 +986,7 @@ function App() {
               </button>
               <button
                 onClick={() => {
-                  context.current = [x.id];
+                  selectedContext.current = context.current = [x.id];
                   approval.current = null;
                   go(2);
                   L("");

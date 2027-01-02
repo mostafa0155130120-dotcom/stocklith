@@ -2,7 +2,11 @@ const qaUrl = require("./qa-url.cjs");
 const { chromium } = require("playwright-core"),
   assert = require("node:assert/strict");
 (async () => {
-  const b = await chromium.launch({ channel: "chrome" });
+  const b = await chromium.launch(
+    process.env.CHROME
+      ? { executablePath: process.env.CHROME }
+      : { channel: "chrome" },
+  );
   try {
     const c = await b.newContext({ viewport: { width: 390, height: 844 } }),
       p = await c.newPage();

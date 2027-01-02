@@ -8,12 +8,28 @@ from fastapi import Request, HTTPException
 from rapidfuzz import fuzz
 from psycopg.types.json import Jsonb
 from backend.inventory.classification import norm
+from backend.domain.contracts import canonical_code
 from .store import permit, branch, one
 from .domain import Chat, require
 from PIL import Image
 
 from .models import local_query
 from backend.ai.followups import COUNTS, available_only, split_exclusions, numbers
+
+
+def part_word(w):
+    w = w.removeprefix("ال") if len(w) > 4 else w
+    return {"قدام": "امامي", "ورا": "خلفي", "خلف": "خلفي", "هوا": "هواء"}.get(w, w)
+
+
+def match_word(w, terms):
+    if part_word(w) in terms:
+        return True
+    # Egyptian speech often attaches a preposition to the vehicle.
+    return any(
+        w.startswith(prefix) and len(w) - len(prefix) >= 3 and part_word(w[len(prefix) :]) in terms
+        for prefix in ("لل", "بال", "ل")
+    )
 
 
 def routes(api, user):
@@ -83,7 +99,9 @@ def routes(api, user):
         with user(r) as (c, u):
             branch(c, x.branch)
             msg = norm(x.text)
-            if re.search(r"\b(بيع|زود|اخصم|احذف|عدل|اشتري|خصم|رجع|sell|delete)\b", msg):
+            if re.search(
+                r"\b(بيع|بيعلي|زود|اخصم|احذف|عدل|اشتري|خصم|رجع|رجعلي|ارجع|sell|delete)\b", msg
+            ):
                 return dict(answer="للتنفيذ افتح الصنف وراجع الحركة قبل التأكيد. لم يتغير المخزون.")
             prev = one(
                 c,
@@ -105,20 +123,18 @@ def routes(api, user):
                     msg,
                 )
             msg, excluded = split_exclusions(msg)
-            price = bool(re.search("بكام|بكم|تكلف|سعر|اجمالي|تمن|حساب|price|total", msg))
-            stop = "هل عندك عندنا فيه في من اللي عايز محتاج بكام بكم سعر تمن سعره تمنه المتاح المتوفر هو هي ده دول منه منها من نفس القطعه لو اخدت الاجمالي هيتكلفوا كام شيل مش موجود سيب خلص خلصان بس الموجود كود القطع قطع فقط بلاش price of the total available stock".split()
+            price = bool(re.search("بكام|بكم|تكلف|سعر|اجمالي|تمن|حساب|يعملوا كام|price|total", msg))
+            stop = "طب دلوقتي النهارده يعملوا يا معلم لو سمحت ممكن تقولي لسه فاضل صناعه هل عندك عندنا فيه في من اللي عايز محتاج بكام بكم سعر تمن سعره تمنه المتاح المتوفر هو هي ده دول منه منها من نفس القطعه لو اخدت الاجمالي هيتكلفوا كام شيل مش موجود سيب خلص خلصان بس الموجود كود القطع قطع فقط بلاش price of the total available stock".split()
+            words_in_query = [w for w in msg.split() if w not in stop]
+            literal = " ".join(words_in_query)
             tokens = [
                 w
-                for w in msg.split()
-                if w not in stop
-                and w.removeprefix("ال") not in words
-                and not (price and w.isdigit() and len(w) < 4)
+                for w in words_in_query
+                if w.removeprefix("ال") not in words and not (price and w.isdigit() and len(w) < 4)
             ]
             q = " ".join(tokens)
-            if not q and not ids and not x.selected and not excluded:
-                q = norm(local_query(x.text))
             rows = c.execute(
-                """select p.id,p.name,p.code,p.price,p.brand,p.attrs->>'alias' as alias,p.attrs->>'origin' as origin,p.attrs->>'vehicle' as vehicle,p.attrs->>'model' as model,p.attrs->>'years' as years,b.qty from products p join balances b on (b.shop,b.product)=(p.shop,p.id) where b.branch=%s""",
+                """select p.id,p.name,p.code,p.price,p.brand,p.category,p.attrs->>'alias' as alias,p.attrs->>'origin' as origin,p.attrs->>'vehicle' as vehicle,p.attrs->>'model' as model,p.attrs->>'years' as years,b.qty from products p join balances b on (b.shop,b.product)=(p.shop,p.id) where b.branch=%s""",
                 (x.branch,),
             ).fetchall()
 
@@ -131,6 +147,7 @@ def routes(api, user):
                             "name",
                             "alias",
                             "brand",
+                            "category",
                             "origin",
                             "vehicle",
                             "model",
@@ -140,22 +157,32 @@ def routes(api, user):
                 )
 
             if excluded:
-                forbidden = {v.removeprefix("ال") for v in excluded.split()}
+                forbidden = {part_word(v) for v in excluded.split()}
                 rows = [
                     p
                     for p in rows
-                    if not forbidden.intersection(v.removeprefix("ال") for v in identity(p).split())
+                    if not forbidden.intersection(part_word(v) for v in identity(p).split())
                 ]
+
+            # A short numeric SKU or a hyphenated SKU must never become an order quantity.
+            code = canonical_code(literal)
+            exact = {p["id"] for p in rows if code and canonical_code(p["code"]) == code}
+            if exact:
+                count = []
+                q = literal
 
             def score(p):
                 if x.selected:
                     return 200 if p["id"] == x.selected else 0
+                if exact:
+                    return 200 if p["id"] in exact else 0
                 if not q:
                     return 120 if str(p["id"]) in ids else 0
                 if norm(p["code"]) == q:
                     return 200
                 s = identity(p)
-                if all(w in s.split() for w in q.split()):
+                terms = {part_word(w) for w in s.split()}
+                if all(match_word(w, terms) for w in q.split()):
                     return 110
                 return fuzz.WRatio(s, q) if not any(z.isdigit() for z in q) else 0
 
@@ -163,14 +190,32 @@ def routes(api, user):
                 [(score(p), p) for p in rows if not available or (p["qty"] or 0) > 0],
                 key=lambda a: -a[0],
             )
-            if q and not excluded and (not hits or hits[0][0] < 110):
+            assisted = False
+            if (
+                q
+                and not (excluded or x.selected or exact or any(ch.isdigit() for ch in q))
+                and (not hits or hits[0][0] < 110)
+            ):
                 extracted = norm(local_query(x.text))
-                if extracted:
+                if extracted and extracted != q:
                     q = extracted
-                    hits = sorted(
-                        [(score(p), p) for p in rows if not available or (p["qty"] or 0) > 0],
+                    # Extraction may have dropped a vehicle or position. Never use these
+                    # suggestions as confirmed context, a selection or a quantity quote.
+                    suggestions = sorted(
+                        [
+                            (min(99, score(p)), p)
+                            for p in rows
+                            if not available or (p["qty"] or 0) > 0
+                        ],
                         key=lambda a: -a[0],
                     )
+                    if (
+                        suggestions
+                        and suggestions[0][0] >= 80
+                        and (not hits or suggestions[0][0] > hits[0][0])
+                    ):
+                        hits = suggestions
+                        assisted = True
             hits = [(v, p) for v, p in hits if v >= max(80, hits[0][0] - 5)][:10]
             reply = []
             for v, p in hits:
@@ -197,6 +242,7 @@ def routes(api, user):
             return dict(
                 answer="\n".join(reply) or "مفيش تطابق مؤكد. اكتب اسم القطعة أو الكود.",
                 source="catalogue",
+                route="local_suggestion" if assisted else "catalogue",
                 ids=memory["items"],
             )
 

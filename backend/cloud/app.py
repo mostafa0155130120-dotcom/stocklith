@@ -91,6 +91,10 @@ def create_app():
                     digest(r.cookies.get("stock", "")),
                 )
             require(u, "سجّل الدخول", 401)
+            # A second tab may have replaced the shared session cookie.
+            require(
+                r.headers.get("x-stock-account", str(u["id"])) == str(u["id"]), "الحساب اتغير", 401
+            )
             scope(c, u["shop"])
             yield c, u
 
@@ -108,7 +112,13 @@ def create_app():
     def ready():
         with db() as c:
             require(
-                one(c, "select to_regclass('stock.products') as name")["name"],
+                one(
+                    c,
+                    """select to_regclass('stock.products') is not null
+                    and to_regclass('stock.sync_conflicts') is not null
+                    and exists (select 1 from information_schema.columns where table_schema='stock'
+                                and table_name='imports' and column_name='review') as ready""",
+                )["ready"],
                 "Database schema unavailable",
                 503,
             )
@@ -148,7 +158,11 @@ def create_app():
     @api.post("/v1/logout")
     def logout(r: Request, res: Response):
         with db() as c:
-            c.execute("delete from sessions where token=%s", (digest(r.cookies.get("stock", "")),))
+            removed = c.execute(
+                "delete from sessions where token=%s and uid::text=coalesce(%s,uid::text)",
+                (digest(r.cookies.get("stock", "")), r.headers.get("x-stock-account")),
+            )
+            require(removed.rowcount or not r.headers.get("x-stock-account"), "الحساب اتغير", 401)
         res.delete_cookie("stock")
         return {"ok": True}
 
@@ -181,6 +195,8 @@ def create_app():
                 users=c.execute(
                     "select id,login,role,active from users where shop=%s", (u["shop"],)
                 ).fetchall(),
+                conflicts=c.execute("""select device,command,kind,reason,seen,count(*) over() as total
+                    from sync_conflicts order by seen desc,device,command limit 25""").fetchall(),
                 devices=c.execute(
                     "select d.id,d.name,d.branch,d.active,d.expires,s.seen,s.cursor,s.last_conflicts from devices d left join sync_status s on (d.shop,d.id)=(s.shop,s.device)"
                 ).fetchall(),
@@ -224,9 +240,15 @@ def create_app():
                 where p.shop=%s and a.branch=%s """
             rows = []
             if q:
+                # Prefer a plain equality index. The existing folded unique index
+                # still defines identity, including codes stored in mixed case.
                 rows = c.execute(
-                    query + "and p.code<>'' and lower(p.code)=lower(%s)", (u["shop"], b, q)
+                    query + "and p.code<>'' and p.code=%s", (u["shop"], b, q)
                 ).fetchall()
+                if not rows:
+                    rows = c.execute(
+                        query + "and p.code<>'' and lower(p.code)=lower(%s)", (u["shop"], b, q)
+                    ).fetchall()
             if rows:
                 rows = rows[offset:]
             else:
@@ -242,6 +264,21 @@ def create_app():
                     x.pop("cost")
                     x.pop("attrs")
             return rows
+
+    @api.get("/v1/products/{pid}")
+    def product_by_id(r: Request, pid: UUID, b: UUID):
+        with user(r) as (c, u):
+            permit(u, "owner", "manager")
+            branch(c, b)
+            row = one(
+                c,
+                """select p.*,a.qty,a.version as rev from products p join balances a
+                       on (a.shop,a.product)=(p.shop,p.id) where a.branch=%s and p.id=%s""",
+                b,
+                pid,
+            )
+            require(row, "الصنف غير موجود", 404)
+            return row
 
     @api.post("/v1/commands")
     def command(r: Request, x: Command):

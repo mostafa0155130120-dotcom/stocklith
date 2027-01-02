@@ -38,19 +38,32 @@ def routes(api, user):
             blocked = set()
             for cmd in x.commands:
                 ids = {line.product for line in cmd.lines}
+                key = (u["shop"], u["device"], cmd.id, digest(cmd.model_dump_json()))
                 try:
                     with c.transaction():
                         require(
-                            cmd.branch == u["branch"] and cmd.kind != "transfer",
+                            cmd.branch == u["branch"] and cmd.kind not in ("transfer", "category"),
                             "فرع غير مصرح",
                             403,
                         )
                         require(not ids.intersection(blocked), "حركة سابقة تحتاج مراجعة", 409)
                         result = post(c, u, cmd)
-                        ack.append(dict(id=cmd.id, seq=result["seq"], payload=result["payload"]))
+                    # Only the exact accepted retry clears an outstanding warning.
+                    c.execute(
+                        "delete from sync_conflicts where shop=%s and device=%s and command=%s and digest=%s",
+                        key,
+                    )
+                    ack.append(dict(id=cmd.id, seq=result["seq"], payload=result["payload"]))
                 except (HTTPException, UniqueViolation) as e:
                     blocked.update(ids)
-                    conflicts.append(dict(id=cmd.id, reason=getattr(e, "detail", "كود مكرر")))
+                    reason = getattr(e, "detail", "كود مكرر")
+                    conflicts.append(dict(id=cmd.id, reason=reason))
+                    c.execute(
+                        """insert into sync_conflicts(shop,device,command,digest,kind,reason)
+                            values(%s,%s,%s,%s,%s,%s)
+                            on conflict(shop,device,command,digest) do update set seen=now(),reason=excluded.reason""",
+                        (*key, cmd.kind, reason),
+                    )
             c.execute(
                 "insert into sync_status(shop,device,last_conflicts) values(%s,%s,%s) on conflict(shop,device) do update set seen=now(),last_conflicts=excluded.last_conflicts",
                 (u["shop"], u["device"], len(conflicts)),
@@ -68,7 +81,7 @@ def routes(api, user):
                 (u["shop"], u["device"], since),
             )
             rows = c.execute(
-                "select seq,command,kind,payload,posted from events where seq>%s and (payload->>'branch'=%s or payload->>'destination'=%s or kind in ('price','alias','add','import')) order by seq limit 100",
+                "select seq,command,kind,payload,posted from events where seq>%s and (payload->>'branch'=%s or payload->>'destination'=%s or kind in ('price','alias','category','add','import')) order by seq limit 100",
                 (since, str(u["branch"]), str(u["branch"])),
             ).fetchall()
             for e in rows:

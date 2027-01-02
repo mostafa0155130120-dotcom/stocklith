@@ -91,7 +91,7 @@ def browser(env, demo=False):
             server.terminate()
 
 
-def run(directory, web, demo):
+def run(directory, web, demo, vision=None):
     safe = {
         k: v for k, v in os.environ.items() if not k.startswith(("PG", "STOCK_", "DATABASE_URL"))
     }
@@ -157,6 +157,7 @@ def run(directory, web, demo):
             DATABASE_URL=url,
             STOCK_TEST_DATABASE_URL=url,
             STOCK_SIGNUP="open",
+            STOCK_COUNTER_VISION=str(vision.resolve()) if vision else "",
             NO_PROXY="127.0.0.1,localhost",
         )
         if demo:
@@ -179,6 +180,13 @@ if __name__ == "__main__":
     mode.add_argument(
         "--demo", action="store_true", help="Serve a blank temporary shop locally until Enter"
     )
+    parser.add_argument(
+        "--counter-vision",
+        type=Path,
+        help="Also exercise counter and offline field tests with this synthetic vision npm prefix",
+    )
     args = parser.parse_args()
+    if args.counter_vision and not args.browser:
+        parser.error("--counter-vision requires --browser")
     with tempfile.TemporaryDirectory(prefix="stocklith-qa-") as tmp:
-        run(Path(tmp), args.browser, args.demo)
+        run(Path(tmp), args.browser, args.demo, args.counter_vision)

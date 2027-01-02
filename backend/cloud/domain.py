@@ -83,7 +83,9 @@ class Line(Strict):
 class Command(Strict):
     id: UUID
     branch: UUID
-    kind: Literal["sale", "purchase", "return", "count", "transfer", "price", "add", "alias"]
+    kind: Literal[
+        "sale", "purchase", "return", "count", "transfer", "price", "add", "alias", "category"
+    ]
     lines: list[Line] = Field(default_factory=list, max_length=200)
     item: Product | None = None
     original: UUID | None = None

@@ -4,7 +4,11 @@ const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const base = require("./qa-url.cjs");
 (async () => {
-  const browser = await chromium.launch({ channel: "chrome" });
+  const browser = await chromium.launch(
+    process.env.CHROME
+      ? { executablePath: process.env.CHROME }
+      : { channel: "chrome" },
+  );
   try {
     const page = await browser.newPage({
       viewport: { width: 1366, height: 768 },

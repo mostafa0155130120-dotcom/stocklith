@@ -4,7 +4,11 @@ const { chromium } = require("playwright-core"),
   base = require("./qa-url.cjs"),
   { randomUUID } = require("node:crypto");
 (async () => {
-  const browser = await chromium.launch({ channel: "chrome" });
+  const browser = await chromium.launch(
+    process.env.CHROME
+      ? { executablePath: process.env.CHROME }
+      : { channel: "chrome" },
+  );
   try {
     const c = await browser.newContext({
         viewport: { width: 390, height: 844 },

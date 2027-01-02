@@ -5,6 +5,8 @@ import sys
 sys.argv.append("--test")
 import server as s
 
+s.guard.initialize_identity(s.home)
+
 s.put = lambda *a: None
 s.generate = lambda *args: dict(answer="أنا سامعك، كمل.")
 for i, name in enumerate(("فلتر زيت", "فانوس خلفي", "فلتر هواء"), 1):
@@ -100,6 +102,12 @@ print("No search, no edits, preserved context", len(greetings))
 s.search = search
 assert "21 قطعة" in s.chat(dict(text="ممكن تقولي عندي كم قطعة من النوع الياباني"))["answer"]
 assert "7 قطعة" in s.chat(dict(text="عندي كام قطعة ياباني", context=[1]))["answer"]
+assert (
+    "21 قطعة"
+    in s.chat(dict(text="عندي كام قطعة ياباني", context=[1], contextIsSelection=False))["answer"]
+)
+assert "7 قطعة" in s.chat(dict(text="عندي كام قطعة ياباني", context=[1, 1]))["answer"]
+assert not s.chat(dict(text="عندي كام قطعة ياباني", context=[999]))["summary"]["matched"]
 for text in (
     "عامل ايه يا ملك عندي فلتر زيت بكام",
     "يا ملك صباح الفل وريني QA1",

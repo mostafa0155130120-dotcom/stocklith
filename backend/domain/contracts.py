@@ -26,6 +26,7 @@ class ChatRequest(TypedDict):
     text: str
     thread: NotRequired[str]
     context: NotRequired[list[int]]
+    contextIsSelection: NotRequired[bool]
     token: NotRequired[str]
 
 

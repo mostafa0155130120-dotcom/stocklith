@@ -7,7 +7,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from .domain import require, cents
-from backend.inventory.classification import classify
+from backend.inventory.classification import classify, norm
 
 
 def digest(value):
@@ -79,6 +79,14 @@ def event(c, u, cmd, h, kind, body):
         h,
         Jsonb(body),
     )
+
+
+def remember_category(c, u, name, category):
+    if norm(name):
+        c.execute(
+            "insert into category_feedback(shop,label,category) values(%s,%s,%s) on conflict(shop,label) do update set category=excluded.category",
+            (u["shop"], norm(name), category),
+        )
 
 
 def product(c, u, b, p):
@@ -161,7 +169,7 @@ def post(c, u, cmd):
         pid = line.product
         row = one(
             c,
-            "select p.name,p.price,p.cost,p.version as pv,b.qty,b.version from balances b join products p on (p.shop,p.id)=(b.shop,b.product) where branch=%s and product=%s for update",
+            "select p.name,p.category,p.price,p.cost,p.version as pv,b.qty,b.version from balances b join products p on (p.shop,p.id)=(b.shop,b.product) where branch=%s and product=%s for update",
             cmd.branch,
             pid,
         )
@@ -173,7 +181,7 @@ def post(c, u, cmd):
         )
         before = row["qty"]
         n = line.qty
-        require(kind in ["count", "price", "alias"] or n > 0)
+        require(kind in ["count", "price", "alias", "category"] or n > 0)
         price, cost = row["price"], row["cost"]
         after = before
         if kind in ("sale", "purchase", "return", "transfer"):
@@ -222,7 +230,15 @@ def post(c, u, cmd):
                 (cmd.reference, pid),
             )
             body["alias"] = cmd.reference
-        if kind not in ("price", "alias"):
+        if kind == "category":
+            require(len(cmd.lines) == 1 and n == 0 and 0 < len(cmd.reference) <= 80, "راجع القسم")
+            body.update(old_category=row["category"], category=cmd.reference)
+            c.execute(
+                "update products set category=%s,version=version+1 where id=%s",
+                (cmd.reference, pid),
+            )
+            remember_category(c, u, row["name"], cmd.reference)
+        if kind not in ("price", "alias", "category"):
             c.execute(
                 "update balances set qty=%s,version=version+1 where branch=%s and product=%s",
                 (after, cmd.branch, pid),

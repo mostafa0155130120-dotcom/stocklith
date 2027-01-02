@@ -381,6 +381,9 @@ def route(s, b: ChatRequest):
         prev = previous.get("filters", {})
     ctx = b.get("context", [])[:12]
     ctx = [i for i in ctx if type(i) == int and i in s.parts and not s.parts[i].get("archived")]
+    # An explicit selection can restrict a total. The last page of chat results
+    # is only a sample and must not become an inventory-wide denominator.
+    selection = set(ctx) if b.get("context") and b.get("contextIsSelection", True) is True else None
     if not ctx and b.get("continue", True):
         ctx = [
             i for i in previous.get("ids", []) if i in s.parts and not s.parts[i].get("archived")
@@ -455,6 +458,13 @@ def route(s, b: ChatRequest):
         and not re.search(r"[a-z0-9#]", norm)
     ):
         available = [s.parts[i] for i in ctx if (s.parts[i].get("qty") or 0) > 0]
+        states[key] = dict(
+            at=now,
+            filters=prev,
+            ids=[x["id"] for x in available],
+            intent="بحث",
+            limits=constraints("متاح", previous.get("limits")),
+        )
         return a.record(
             msg,
             "\n".join(
@@ -1029,7 +1039,12 @@ def route(s, b: ChatRequest):
         else "بحث"
     )
     with s.lock:
-        r = s.search(q, filters, limit=max(1, len(s.parts)) if aggregate else 12)
+        r = s.search(
+            q,
+            filters,
+            limit=max(1, len(s.parts)) if aggregate else 12,
+            scope=selection if aggregate else None,
+        )
         insufficient = (
             not r["count"]
             and limits.minimum
@@ -1045,6 +1060,8 @@ def route(s, b: ChatRequest):
         )
         if stats["unknown"]:
             answer += f" • {stats['unknown']} صنف رصيده مجهول خارج المجموع"
+        if selection is not None:
+            answer = "في الاختيارات المحددة • " + answer
         sample = items[:12]
         states[key] = dict(
             at=now, filters=ent, ids=[x["id"] for x in sample], intent="إحصاء", limits=limits
