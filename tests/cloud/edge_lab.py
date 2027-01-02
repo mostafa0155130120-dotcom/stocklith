@@ -59,6 +59,21 @@ ticket = s.orders_api.prepare(
     dict(kind="بيع", lines=[dict(id=1, rev=s.parts[1]["rev"], qty=1, reviewed=True)])
 )
 s.orders_api.commit(ticket["ticket"], counter=True)
+
+
+class LostResponse:
+    def post(self, *args, **kwargs):
+        http.post(*args, **kwargs).raise_for_status()
+        raise ConnectionError("synthetic lost reply")
+
+
+try:
+    sync(s, LostResponse(), pair)
+except ConnectionError:
+    pass
+else:
+    raise AssertionError("missing simulated disconnect")
+s.reload()
 sync(s, http, pair)
 sync(s, http, pair)
 assert s.parts[1]["qty"] == 2 and http.get("/v1/sync/snapshot").json()["items"][0]["qty"] == 2
@@ -73,6 +88,35 @@ for reverse in [False, True]:
     wb.save(buf)
     d = s.inventory_service.stage(s, "import", buf.getvalue())
     assert d["count"] == 0 and "تعارض" in d["errors"][0], d
+# An overlapping offline stock count must not block behind a network round trip
+# or be overwritten by an unrelated remote catalogue update.
+from concurrent.futures import ThreadPoolExecutor
+
+post("add", item=dict(name="Filter", code="F99", qty=1, price="15"))
+
+
+class BusyCounter:
+    def get(self, path, **kwargs):
+        r = http.get(path, **kwargs)
+        if path.endswith("snapshot"):
+
+            def count():
+                with s.lock:
+                    s.change(dict(id=1, rev=s.parts[1]["rev"], op="جرد", n=8))
+
+            pool = ThreadPoolExecutor(max_workers=1)
+            try:
+                pool.submit(count).result(timeout=4)
+            finally:
+                pool.shutdown(wait=False)
+        return r
+
+
+sync(s, BusyCounter(), pair)
+assert s.parts[1]["qty"] == 8
+sync(s, http, pair)
+assert len(s.parts) == 2 and s.parts[1]["qty"] == 8
+assert sorted(p["qty"] for p in http.get("/v1/sync/snapshot").json()["items"]) == [1, 8]
 (s.home / "sync-store").write_text(uid())
 try:
     sync(s, http, pair)

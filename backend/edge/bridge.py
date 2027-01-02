@@ -5,6 +5,9 @@ shop's data folder. Call with the test server module and an authenticated client
 """
 
 from uuid import UUID, uuid5
+from contextlib import contextmanager
+from copy import deepcopy
+import threading
 from decimal import Decimal
 from psycopg.types.json import Jsonb
 import httpx
@@ -122,8 +125,16 @@ def command(rows, state):
     return cmd
 
 
+worker_lock = threading.Lock()
+
+
 def sync(s, http, pair):
-    """For lab use under the desktop lock. Fail closed on unsupported movement."""
+    """Serialize workers, without blocking counter sales during network waits."""
+    with worker_lock:
+        return exchange(s, http, pair)
+
+
+def exchange(s, http, pair):
     check(
         s.testing and s.home.name == "testdata", "Only isolated V3 test installations are enabled"
     )
@@ -164,9 +175,26 @@ def sync(s, http, pair):
                 (Jsonb(state),),
             )
 
-        for rows in local_groups(s.logs, state["local"]):
+        @contextmanager
+        def network():
+            s.lock.release()
+            try:
+                yield
+            finally:
+                s.lock.acquire()
+            check(
+                installation == (s.home / "shop-id").read_text()
+                and state["epoch"] == epoch.read_text(),
+                "Counter was restored during sync",
+            )
+
+        # New sales can arrive during any round-trip. Never pull over those sales.
+        pending = {i: deepcopy(e) for i, e in s.logs.items() if i > state["local"]}
+        for rows in local_groups(pending, state["local"]):
             cmd = command(rows, state)
-            ack = http.post("/v1/sync/push", json={"commands": [cmd]}).raise_for_status().json()
+            with network():
+                ack = http.post("/v1/sync/push", json={"commands": [cmd]}).raise_for_status().json()
+            check(all(s.logs.get(row["id"]) == row for row in rows), "Journal changed during sync")
             check(
                 len(ack["ack"]) == 1 and ack["ack"][0]["id"] == cmd["id"],
                 str(ack.get("conflicts", "review")),
@@ -186,12 +214,19 @@ def sync(s, http, pair):
                     ref["price_rev"] += 1
             state["local"] = rows[-1]["id"]
             persist()
-        feed = (
-            http.get("/v1/sync/pull", params={"since": state["cursor"]}).raise_for_status().json()
-        )
+        with network():
+            feed = (
+                http.get("/v1/sync/pull", params={"since": state["cursor"]})
+                .raise_for_status()
+                .json()
+            )
         if saved and feed["high"] == state["cursor"]:
             return state
-        snap = http.get("/v1/sync/snapshot").raise_for_status().json()
+        with network():
+            snap = http.get("/v1/sync/snapshot").raise_for_status().json()
+        if max(s.logs, default=0) > state["local"]:
+            return state
+        check(max(s.logs, default=0) == state["local"], "Local journal is incomplete")
         check(
             (snap["shop"], snap["branch"]) == (state["shop"], state["branch"])
             and snap["cursor"] >= state["cursor"],

@@ -11,10 +11,12 @@ CREATE TABLE IF NOT EXISTS events(shop uuid REFERENCES shops,seq bigint,command 
 CREATE TABLE IF NOT EXISTS imports(shop uuid REFERENCES shops,id uuid,actor uuid,hash text,rows jsonb,approved uuid,created timestamptz DEFAULT now(),PRIMARY KEY(shop,id),UNIQUE(shop,actor,hash));
 CREATE TABLE IF NOT EXISTS devices(shop uuid REFERENCES shops,id uuid,token text UNIQUE,uid uuid REFERENCES users,branch uuid,name text,active boolean DEFAULT true,expires timestamptz DEFAULT now()+interval '30 days',PRIMARY KEY(shop,id),FOREIGN KEY(shop,branch) REFERENCES branches);
 CREATE TABLE IF NOT EXISTS memory(shop uuid REFERENCES shops,actor uuid,thread uuid,ids jsonb,updated timestamptz DEFAULT now(),PRIMARY KEY(shop,actor,thread));
+CREATE TABLE IF NOT EXISTS category_feedback(shop uuid REFERENCES shops,label text,category text NOT NULL,PRIMARY KEY(shop,label));
+CREATE TABLE IF NOT EXISTS sync_status(shop uuid, device uuid, seen timestamptz DEFAULT now(), cursor bigint, last_conflicts integer DEFAULT 0, PRIMARY KEY(shop, device), FOREIGN KEY(shop, device) REFERENCES devices);
 DO $$
 DECLARE t text;
 BEGIN
-FOREACH t IN ARRAY ARRAY['branches','products','balances','events','imports','devices','memory'] LOOP
+FOREACH t IN ARRAY ARRAY['branches','products','balances','events','imports','devices','memory','category_feedback','sync_status'] LOOP
  EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY',t);
  EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY',t);
  EXECUTE format('DROP POLICY IF EXISTS workspace ON %I',t);

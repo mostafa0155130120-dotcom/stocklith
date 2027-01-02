@@ -106,6 +106,10 @@ def test_device():
     first["lines"][0]["qty"] = 1
     assert e.post("/v1/sync/push", json=dict(commands=[first])).json()["conflicts"]
     assert e.get("/v1/sync/pull?since=2").json()["cursor"] == 4
+    team = a.get("/v1/team").json()
+    status = team["devices"][0]
+    assert status["last_conflicts"] == 1 and status["cursor"] == 2 and team["sequence"] == 4
+    assert "token" not in status
     assert sorted(x["qty"] for x in e.get("/v1/sync/snapshot").json()["items"]) == [1, 2]
     a.post("/v1/revoke/" + d["id"], json={})
     assert e.get("/v1/sync/pull").status_code == 401
@@ -141,22 +145,36 @@ def test_concurrent_sale():
 
 
 def test_volume():
+    check_volume(12000)
+
+
+def test_large_catalogue():
+    check_volume(50000)
+
+
+def check_volume(size):
     import time
 
     a = account()
     raw = (
-        "name,code,qty,price\n" + "".join(f"فلتر زيت {i},ABC{i},2,32.10\n" for i in range(12000))
+        "name,code,qty,price\n" + "".join(f"فلتر زيت {i},ABC{i},2,32.10\n" for i in range(size))
     ).encode()
     t = time.monotonic()
     d = a.post("/v1/preview", content=raw).json()
-    print("Preview 12000:", round(time.monotonic() - t, 3))
-    assert d["counts"] == {"ready": 12000}
+    print("Preview ", size, " seconds:", round(time.monotonic() - t, 3))
+    assert d["counts"] == {"ready": size}
     t = time.monotonic()
     result = a.post("/v1/imports/" + d["id"], json=dict(branch=a.b, confirm=True))
-    print("Posted 12000:", round(time.monotonic() - t, 3))
-    assert result.json()["payload"]["count"] == 12000
-    assert a.get("/v1/products?b=" + a.b + "&q=ABC11999").json()[0]["code"] == "ABC11999"
-    assert a.get("/v1/summary?b=" + a.b).json()["count"] == 12000
+    print("Posted ", size, " seconds:", round(time.monotonic() - t, 3))
+    assert result.json()["payload"]["count"] == size
+    durations = []
+    for k in range(21):
+        label = f"ABC{size - 1 - k}"
+        t = time.monotonic()
+        assert a.get("/v1/products?b=" + a.b + "&q=" + label).json()[0]["code"] == label
+        durations.append(time.monotonic() - t)
+    print("Warm search", size, "p95 ms", round(sorted(durations[1:])[18] * 1000, 2))
+    assert a.get("/v1/summary?b=" + a.b).json()["count"] == size
 
 
 def test_xlsx_and_formula():
@@ -206,3 +224,182 @@ def test_local_model_guard(monkeypatch):
     assert [r["item"]["category"] for r in rows] == ["التبريد", "غير مصنف", "كهرباء"]
     assert calls == [("http://127.0.0.1:11434/api/generate", "qwen3.5:4b")]
     assert not models.local_query("test")
+
+
+def test_money_and_auth_boundaries():
+    from backend.cloud.domain import cents
+    import pytest
+    from fastapi import HTTPException
+
+    assert cents("١٬٢٣٤٫٥٦") == 123456
+    for bad in ("1e8", "-2", "3.001", "nan", "12,34", "1_2"):
+        with pytest.raises(HTTPException):
+            cents(bad)
+    c = client()
+    assert (
+        c.post(
+            "/v1/login",
+            json={"login": "user", "password": "secret"},
+            headers={"origin": "https://invalid.example"},
+        ).status_code
+        == 403
+    )
+    assert "secret" not in c.post("/v1/login", json={"login": "user", "password": "secret"}).text
+    assert c.get("/ready").status_code == 200
+    assert c.get("/v1/me").status_code == 401
+
+
+def test_purchases_and_replay():
+    a = account()
+    p = add(a, qty=0)
+    data = dict(
+        kind="purchase",
+        branch=a.b,
+        id=uid(),
+        supplier="Supplier",
+        reference="INV-1",
+        confirm=True,
+        lines=[dict(line(p, 10), cost="10.30")],
+    )
+    first = a.post("/v1/commands", json=data)
+    assert first.json()["payload"]["total"] == 10300
+    assert a.post("/v1/commands", json=data).json() == first.json()
+    data["id"] = uid()
+    assert a.post("/v1/commands", json=data).status_code == 409
+    assert a.get("/v1/summary?b=" + a.b).json()["suppliers"][0]["total"] == 10300
+    assert send(a, "add", item=dict(name="test", code="V-1")).status_code == 409
+
+
+def test_shop_feedback():
+    a, b = account(), account()
+    draft = a.post("/v1/preview", content=b"name,sku\nWidget,X").json()
+    assert a.get("/v1/imports").json()[0]["id"] == draft["id"]
+    assert b.get("/v1/imports/" + draft["id"]).status_code == 404
+    assert (
+        a.post(
+            "/v1/imports/" + draft["id"],
+            json=dict(branch=a.b, confirm=True, categories={"0": "Store-specific"}),
+        ).status_code
+        == 200
+    )
+    for c, expected in [(a, "Store-specific"), (b, "غير مصنف")]:
+        x = c.post("/v1/preview", content=b"name,sku\nWidget,Y").json()
+        assert x["rows"][0]["item"]["category"] == expected
+
+
+def test_exclusions_context_and_branch():
+    a = account()
+    for brand, qty in [("ياباني", 2), ("كوري", 3), ("تايواني", 0)]:
+        assert send(
+            a,
+            "add",
+            item=dict(
+                name="فلتر زيت", brand=brand, qty=qty, price="12.25", attrs={"vehicle": "فيرنا"}
+            ),
+        ).is_success
+    thread = uid()
+
+    def ask(text, b=None):
+        return a.post("/v1/ask", json=dict(branch=b or a.b, thread=thread, text=text)).json()
+
+    assert len(ask("فلتر فيرنا")["ids"]) == 3
+    assert len(ask("شيل اللي مش موجود")["ids"]) == 2
+    assert len(ask("مش عايز الكوري")["ids"]) == 1
+    assert "36.75" in ask("بكام التلات قطع")["answer"]
+    b = a.post("/v1/branches?name=Another", json={}).json()["id"]
+    assert not ask("بكام", b)["ids"]
+    assert not ask("بكام")["ids"]
+
+
+def test_db_isolation_writes():
+    import pytest
+
+    a, b = account(), account()
+    x, y = add(a), add(b)
+    me, other = (c.get("/v1/me").json()["shop"] for c in (a, b))
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as c:
+        with c.transaction():
+            c.execute("select set_config('stock.tenant',%s,true)", (me,))
+            assert [str(row[0]) for row in c.execute("select id from stock.products")] == [x]
+            assert c.execute("update stock.products set price=0 where id=%s", (y,)).rowcount == 0
+            assert c.execute("delete from stock.balances where product=%s", (y,)).rowcount == 0
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), c.transaction():
+                c.execute("insert into stock.branches values(%s,%s,'x')", (other, uid()))
+            with pytest.raises(psycopg.errors.ForeignKeyViolation), c.transaction():
+                c.execute(
+                    "insert into stock.balances(shop,branch,product,qty) values(%s,%s,%s,5)",
+                    (me, a.b, y),
+                )
+        assert not c.execute("select id from stock.products").fetchall()
+
+
+def test_ocr_review():
+    import io, shutil, subprocess, pytest
+    from PIL import Image, ImageDraw, ImageFont, features
+    from pathlib import Path
+
+    font = Path("/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf")
+    if not (
+        shutil.which("tesseract")
+        and font.exists()
+        and features.check("raqm")
+        and "ara" in subprocess.check_output(["tesseract", "--list-langs"], text=True).split()
+    ):
+        pytest.skip("Requires Tesseract Arabic, Noto Arabic and PIL with raqm")
+    a = account()
+    im = Image.new("RGB", (1120, 510), "white")
+    d = ImageDraw.Draw(im)
+    f = ImageFont.truetype(str(font), 66)
+    for i, name in enumerate(["فاتورة مشتريات", "فلتر زيت", "تيل فرامل", "1250"]):
+        d.text((550, 40 + i * 115), name, font=f, fill="black", anchor="mt")
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    res = a.post("/v1/ocr", content=buf.getvalue()).json()
+    assert res["review"] and "1250" in res["draft"] and "فاتورة" in res["draft"]
+    assert not a.get("/v1/export").json()["events"]
+    assert a.post("/v1/ocr", content=b"invalid").status_code == 422
+
+
+def test_cursor_reorder_and_resume():
+    a = account()
+    pid = add(a, qty=150)
+    pair = a.post("/v1/devices?b=" + a.b + "&name=Test", json={}).json()
+    e = client()
+    e.headers.update({"authorization": "Bearer " + pair["token"], "x-shop": pair["shop"]})
+    sales = [
+        dict(id=uid(), kind="sale", branch=a.b, confirm=True, lines=[line(pid, 1, v)])
+        for v in range(1, 102)
+    ]
+
+    def send_batch(batch):
+        res = e.post("/v1/sync/push", json={"commands": batch})
+        assert res.status_code == 200
+        return res.json()
+
+    assert len(send_batch([sales[1], sales[0]])["conflicts"]) == 2
+    first = send_batch(sales[:100])
+    assert len(first["ack"]) == 100
+    assert first == send_batch(sales[:100])
+    assert len(send_batch(sales[100:])["ack"]) == 1
+    page = e.get("/v1/sync/pull").json()
+    assert page["cursor"] == 100 and page["high"] == 102
+    end = e.get("/v1/sync/pull?since=100").json()
+    assert end["cursor"] == 102 and [x["seq"] for x in end["events"]] == [101, 102]
+    assert e.get("/v1/sync/pull?since=103").status_code == 409
+    assert e.get("/v1/sync/snapshot").json()["items"][0]["qty"] == 49
+    export = a.get("/v1/export").json()
+    assert len(export["events"]) == 102 and export["balances"][0]["qty"] == 49
+    assert sum(r["payload"]["total"] for r in export["events"]) == 101 * 1250
+
+
+def test_exact_code_and_partial_search():
+    a = account()
+    add(a, "AB202")
+    x = add(a, "AB20")
+
+    def find(q, offset=0):
+        return a.get("/v1/products", params={"b": a.b, "q": q, "offset": offset}).json()
+
+    assert [v["id"] for v in find(" ab20 ")] == [x]
+    assert len(find("ab2")) == len(find("تيل")) == 2
+    assert not find("ab20", 1)

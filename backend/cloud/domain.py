@@ -1,9 +1,10 @@
 """Validated commands shared by the web API and edge process."""
 
+import re
 from decimal import Decimal, InvalidOperation
 from uuid import UUID, uuid4
 from typing import Literal
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import field_validator, BaseModel, Field, ConfigDict
 from fastapi import HTTPException
 from backend.domain.contracts import DIGITS
 
@@ -17,7 +18,10 @@ def cents(value):
     if value is None or value == "":
         return None
     try:
-        n = Decimal(str(value).translate(DIGITS).strip())
+        text = str(value).translate(DIGITS).strip()
+        if not re.fullmatch(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]{1,2})?", text):
+            raise ValueError()
+        n = Decimal(text.replace(",", ""))
         if not n.is_finite() or n < 0 or n >= 10**10 or n.as_tuple().exponent < -2:
             raise ValueError
         return int(n * 100)
@@ -30,8 +34,23 @@ class Strict(BaseModel):
 
 
 class Identity(Strict):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
     login: str = Field(min_length=3, max_length=100)
     password: str = Field(min_length=10, max_length=128)
+
+    @field_validator("login")
+    @classmethod
+    def valid_login(cls, value):
+        if len(value.strip()) < 3:
+            raise ValueError()
+        return value.strip()
+
+    @field_validator("password")
+    @classmethod
+    def valid_password(cls, value):
+        if not value.strip():
+            raise ValueError()
+        return value
 
 
 class Signup(Identity):

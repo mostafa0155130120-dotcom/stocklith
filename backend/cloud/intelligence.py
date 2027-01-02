@@ -13,6 +13,7 @@ from .domain import Chat, require
 from PIL import Image
 
 from .models import local_query
+from backend.ai.followups import COUNTS, available_only, split_exclusions, numbers
 
 
 def routes(api, user):
@@ -33,7 +34,7 @@ def routes(api, user):
             sales = margin = 0
             missing = False
             for e in c.execute(
-                "select kind,payload,posted at time zone 'Africa/Cairo' as at from events where payload->>'branch'=%s and kind in ('sale','purchase','return')",
+                "select kind,payload,coalesce(nullif(payload->>'occurred_at','')::timestamptz,posted) at time zone 'Africa/Cairo' as at from events where payload->>'branch'=%s and kind in ('sale','purchase','return')",
                 (str(b),),
             ):
                 p = e["payload"]
@@ -44,13 +45,13 @@ def routes(api, user):
                 sign = 1 if e["kind"] == "sale" else -1
                 if not age:
                     sales += sign * p["total"]
-                if sign == 1 and age < 7:
+                if sign == 1 and 0 <= age < 7:
                     days[str(e["at"].date())] += p["total"]
                 for line in p["lines"]:
                     pid = line["product"]
-                    if age < 90 and sign == 1:
+                    if 0 <= age < 90 and sign == 1:
                         recent.add(pid)
-                    if age < 28:
+                    if 0 <= age < 28:
                         sold[pid] = sold.get(pid, 0) + sign * line["qty"]
                     if not age:
                         if line["cost"] is None:
@@ -92,39 +93,59 @@ def routes(api, user):
             )
             last = (prev or {}).get("ids", {})
             ids = last.get("items", []) if last.get("branch") == str(x.branch) else []
-            words = {
-                "اتنين": 2,
-                "تلاته": 3,
-                "ثلاثه": 3,
-                "اربعه": 4,
-                "خمسه": 5,
-                "سته": 6,
-                "سبعه": 7,
-                "تمانيه": 8,
-                "تسعه": 9,
-                "عشره": 10,
-            }
-            count = [
-                words.get(w, int(w) if w.isdecimal() and len(w) < 4 else None) for w in msg.split()
-            ]
-            count = [v for v in count if v]
-            price = bool(re.search("بكام|بكم|تكلف|سعر|اجمالي|تمن|حساب|price|total", msg))
-            available = bool(
-                re.search("المتاح|الموجود بس|شيل اللي مش موجود|سيب اللي خلص|available", msg)
+            words = COUNTS
+            count = numbers(msg)
+            available = available_only(msg) or bool(
+                re.search(r"\b(?:المتاح|المتوفر|available)\b", msg)
             )
-            stop = "هل عندك عندنا فيه في من اللي عايز محتاج بكام بكم سعر تمن سعره تمنه المتاح المتوفر هو هي ده دول منه منها من نفس القطعه لو اخدت الاجمالي هيتكلفوا كام شيل مش موجود سيب خلص خلصان بس الموجود كود القطع price of the total available stock".split()
+            if available:
+                msg = re.sub(
+                    r"\b(?:شيل|سيب|بلاش|من غير|مش عايز|استبعد|ماعدا|متجيبليش) (?:اللي )?(?:خلص\w*|نفد|نافد|النافد|رصيده صفر|مش موجود)\b",
+                    " ",
+                    msg,
+                )
+            msg, excluded = split_exclusions(msg)
+            price = bool(re.search("بكام|بكم|تكلف|سعر|اجمالي|تمن|حساب|price|total", msg))
+            stop = "هل عندك عندنا فيه في من اللي عايز محتاج بكام بكم سعر تمن سعره تمنه المتاح المتوفر هو هي ده دول منه منها من نفس القطعه لو اخدت الاجمالي هيتكلفوا كام شيل مش موجود سيب خلص خلصان بس الموجود كود القطع قطع فقط بلاش price of the total available stock".split()
             tokens = [
                 w
                 for w in msg.split()
-                if w not in stop and w not in words and not (price and w.isdigit() and len(w) < 4)
+                if w not in stop
+                and w.removeprefix("ال") not in words
+                and not (price and w.isdigit() and len(w) < 4)
             ]
             q = " ".join(tokens)
-            if not q and not ids and not x.selected:
+            if not q and not ids and not x.selected and not excluded:
                 q = norm(local_query(x.text))
             rows = c.execute(
-                """select p.id,p.name,p.code,p.price,p.brand,p.attrs->>'alias' as alias,b.qty from products p join balances b on (b.shop,b.product)=(p.shop,p.id) where b.branch=%s""",
+                """select p.id,p.name,p.code,p.price,p.brand,p.attrs->>'alias' as alias,p.attrs->>'origin' as origin,p.attrs->>'vehicle' as vehicle,p.attrs->>'model' as model,p.attrs->>'years' as years,b.qty from products p join balances b on (b.shop,b.product)=(p.shop,p.id) where b.branch=%s""",
                 (x.branch,),
             ).fetchall()
+
+            def identity(p):
+                return norm(
+                    " ".join(
+                        str(p[k] or "")
+                        for k in (
+                            "code",
+                            "name",
+                            "alias",
+                            "brand",
+                            "origin",
+                            "vehicle",
+                            "model",
+                            "years",
+                        )
+                    )
+                )
+
+            if excluded:
+                forbidden = {v.removeprefix("ال") for v in excluded.split()}
+                rows = [
+                    p
+                    for p in rows
+                    if not forbidden.intersection(v.removeprefix("ال") for v in identity(p).split())
+                ]
 
             def score(p):
                 if x.selected:
@@ -133,7 +154,7 @@ def routes(api, user):
                     return 120 if str(p["id"]) in ids else 0
                 if norm(p["code"]) == q:
                     return 200
-                s = norm(" ".join(str(p[k] or "") for k in ("code", "name", "alias", "brand")))
+                s = identity(p)
                 if all(w in s.split() for w in q.split()):
                     return 110
                 return fuzz.WRatio(s, q) if not any(z.isdigit() for z in q) else 0
@@ -142,7 +163,7 @@ def routes(api, user):
                 [(score(p), p) for p in rows if not available or (p["qty"] or 0) > 0],
                 key=lambda a: -a[0],
             )
-            if q and (not hits or hits[0][0] < 110):
+            if q and not excluded and (not hits or hits[0][0] < 110):
                 extracted = norm(local_query(x.text))
                 if extracted:
                     q = extracted
@@ -194,14 +215,14 @@ def routes(api, user):
                     require(im.width * im.height <= 12000000, "الصورة كبيرة")
                     im.verify()
                 result = subprocess.run(
-                    ["tesseract", "stdin", "stdout", "-l", "ara+eng"],
+                    ["tesseract", "stdin", "stdout", "-l", "ara+eng", "--psm", "11"],
                     input=raw,
                     capture_output=True,
                     timeout=25,
                     check=True,
                 )
                 return dict(draft=result.stdout.decode()[:16000], review=True)
-            except (OSError, subprocess.SubprocessError, ValueError):
+            except (OSError, subprocess.SubprocessError, ValueError, Image.DecompressionBombError):
                 raise HTTPException(422, "تعذرت القراءة")
 
         return await run_in_threadpool(work)

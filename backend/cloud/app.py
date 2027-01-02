@@ -104,6 +104,16 @@ def create_app():
         )
         return {"ok": True}
 
+    @api.get("/ready")
+    def ready():
+        with db() as c:
+            require(
+                one(c, "select to_regclass('stock.products') as name")["name"],
+                "Database schema unavailable",
+                503,
+            )
+            return {"ready": True}
+
     @api.get("/health")
     def health():
         return {"status": "ok"}
@@ -112,6 +122,7 @@ def create_app():
     def signup(x: Signup, res: Response):
         require(os.getenv("STOCK_SIGNUP") == "open", "التسجيل مقفول حاليًا", 403)
         with db() as c:
+            require(x.shop.strip())
             s, i = uuid4(), uuid4()
             scope(c, s)
             c.execute("insert into shops(id,name) values(%s,%s)", (s, x.shop))
@@ -166,10 +177,13 @@ def create_app():
         with user(r) as (c, u):
             permit(u, "owner")
             return dict(
+                sequence=one(c, "select seq from shops where id=%s", u["shop"])["seq"],
                 users=c.execute(
                     "select id,login,role,active from users where shop=%s", (u["shop"],)
                 ).fetchall(),
-                devices=c.execute("select id,name,active,expires from devices").fetchall(),
+                devices=c.execute(
+                    "select d.id,d.name,d.branch,d.active,d.expires,s.seen,s.cursor,s.last_conflicts from devices d left join sync_status s on (d.shop,d.id)=(s.shop,s.device)"
+                ).fetchall(),
             )
 
     @api.post("/v1/revoke/{uid}")
@@ -203,10 +217,26 @@ def create_app():
         with user(r) as (c, u):
             branch(c, b)
             require(0 <= offset and len(q) <= 200)
-            rows = c.execute(
-                """select p.*,a.qty,a.version as rev,count(*) over() as matches from products p join balances a on (a.shop,a.product)=(p.shop,p.id) where a.branch=%s and strpos(lower(concat_ws(' ',p.name,p.code,p.brand,p.category,p.attrs::text)),lower(%s))>0 order by lower(p.code)=lower(%s) desc,p.name,p.id limit 60 offset %s""",
-                (b, q, q, offset),
-            ).fetchall()
+            q = q.strip()
+            # A full SKU is unique per tenant. Avoid scanning descriptions for a barcode.
+            query = """select p.*,a.qty,a.version as rev,count(*) over() as matches
+                from products p join balances a on (a.shop,a.product)=(p.shop,p.id)
+                where p.shop=%s and a.branch=%s """
+            rows = []
+            if q:
+                rows = c.execute(
+                    query + "and p.code<>'' and lower(p.code)=lower(%s)", (u["shop"], b, q)
+                ).fetchall()
+            if rows:
+                rows = rows[offset:]
+            else:
+                values = [u["shop"], b]
+                if q:
+                    query += "and strpos(lower(concat_ws(' ',p.name,p.code,p.brand,p.category,p.attrs::text)),lower(%s))>0 "
+                    values.append(q)
+                rows = c.execute(
+                    query + "order by p.name,p.id limit 60 offset %s", [*values, offset]
+                ).fetchall()
             if u["role"] not in ("owner", "manager"):
                 for x in rows:
                     x.pop("cost")

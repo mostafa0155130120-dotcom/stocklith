@@ -51,6 +51,10 @@ def routes(api, user):
                 except (HTTPException, UniqueViolation) as e:
                     blocked.update(ids)
                     conflicts.append(dict(id=cmd.id, reason=getattr(e, "detail", "كود مكرر")))
+            c.execute(
+                "insert into sync_status(shop,device,last_conflicts) values(%s,%s,%s) on conflict(shop,device) do update set seen=now(),last_conflicts=excluded.last_conflicts",
+                (u["shop"], u["device"], len(conflicts)),
+            )
             return dict(ack=ack, conflicts=conflicts)
 
     @api.get("/v1/sync/pull")
@@ -59,6 +63,10 @@ def routes(api, user):
             require(u.get("device"), "اربط الجهاز", 403)
             high = lock(c, u)
             require(0 <= since <= high, "أعد مطابقة النسخة", 409)
+            c.execute(
+                "insert into sync_status(shop,device,cursor) values(%s,%s,%s) on conflict(shop,device) do update set seen=now(),cursor=excluded.cursor",
+                (u["shop"], u["device"], since),
+            )
             rows = c.execute(
                 "select seq,command,kind,payload,posted from events where seq>%s and (payload->>'branch'=%s or payload->>'destination'=%s or kind in ('price','alias','add','import')) order by seq limit 100",
                 (since, str(u["branch"]), str(u["branch"])),

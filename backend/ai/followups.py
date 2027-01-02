@@ -4,8 +4,15 @@ import re
 from dataclasses import dataclass
 from decimal import Decimal
 
-from chat_contract import WORDS
-from contracts import DIGITS
+from typing import TYPE_CHECKING
+
+# Release builds use flat module names. The web application imports the package.
+if TYPE_CHECKING or not __package__:
+    from chat_contract import WORDS
+    from contracts import DIGITS
+else:
+    from .chat_contract import WORDS
+    from ..domain.contracts import DIGITS
 
 
 @dataclass(frozen=True)

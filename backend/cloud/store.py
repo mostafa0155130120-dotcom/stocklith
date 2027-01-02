@@ -87,6 +87,19 @@ def product(c, u, b, p):
         x = dict(name=p.name)
         classify(x)
         category = x["cat"]
+    from backend.domain.contracts import canonical_code
+
+    if p.code:
+        code = canonical_code(p.code)
+        require(
+            code
+            and not any(
+                canonical_code(row["code"]) == code
+                for row in c.execute("select code from products where code<>''")
+            ),
+            "راجع كود الصنف",
+            409,
+        )
     pid = uuid4()
     price, cost = cents(p.price), cents(p.cost)
     c.execute(
@@ -113,7 +126,8 @@ def post(c, u, cmd):
     kind = cmd.kind
     if cmd.occurred_at:
         try:
-            require(datetime.fromisoformat(cmd.occurred_at).tzinfo)
+            stamp = datetime.fromisoformat(cmd.occurred_at)
+            require(stamp.tzinfo and 2000 <= stamp.year <= 2100)
         except ValueError:
             require(False, "توقيت غير صالح")
     body = dict(branch=str(cmd.branch), occurred_at=cmd.occurred_at, lines=[], total=0)

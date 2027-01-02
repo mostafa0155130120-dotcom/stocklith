@@ -129,6 +129,8 @@ function Login({ run, busy }) {
   );
 }
 function App() {
+  const [categories, correct] = state({}),
+    [mapping, map] = state({});
   let [me, set] = state(null),
     [page, go] = state(0),
     [b, branch] = state(""),
@@ -186,7 +188,7 @@ function App() {
               encodeURIComponent(q) +
               "&offset=" +
               offset,
-            null,
+            "imports",
             "events?b=" + b,
             null,
             "team",
@@ -329,6 +331,7 @@ function App() {
         branch: b,
         include,
         skip,
+        categories,
       });
       preview(null);
       choose({});
@@ -575,10 +578,70 @@ function App() {
                     );
                 }}
               />
-              {ocr && <p className="message">{ocr}</p>}
+              {ocr && (
+                <label>
+                  مسودة قابلة للتصحيح. راجع الأسماء والأرقام قبل تسجيل التوريد
+                  يدويًا.
+                  <textarea
+                    dir="auto"
+                    rows={8}
+                    value={ocr}
+                    onChange={(e) => readText(e.target.value)}
+                  />
+                </label>
+              )}
             </details>
             <hr />
+            {!job && Array.isArray(data) && data.length > 0 && (
+              <details>
+                <summary>استئناف معاينة محفوظة</summary>
+                {data.map((d) => (
+                  <button
+                    key={d.id}
+                    onClick={() =>
+                      run(async () => {
+                        choose({});
+                        correct({});
+                        preview(await api("imports/" + d.id));
+                      })
+                    }
+                  >
+                    {fmt(d.created)} · {d.total} صف
+                  </button>
+                ))}
+              </details>
+            )}
             <h2>ارفع ملف الأصناف</h2>
+            <details>
+              <summary>تخصيص أسماء الأعمدة</summary>
+              <p>
+                اكتب عنوان العمود في ملفك لو مختلف عن الاسم المعتاد، وبعدها
+                اختار الملف.
+              </p>
+              <div className="forms">
+                {Object.entries({
+                  name: "الصنف",
+                  code: "الكود",
+                  qty: "الكمية",
+                  price: "سعر البيع",
+                  cost: "التكلفة",
+                  category: "القسم",
+                  brand: "الماركة",
+                  origin: "المنشأ",
+                  vehicle: "السيارة",
+                  model: "الموديل",
+                  years: "السنة",
+                }).map(([k, label]) => (
+                  <Field
+                    key={k}
+                    label={label}
+                    name={k}
+                    value={mapping[k] || ""}
+                    onChange={(e) => map({ ...mapping, [k]: e.target.value })}
+                  />
+                ))}
+              </div>
+            </details>
             <p>
               Excel أو CSV بحد أقصى ٨ ميجا. راجع الأقسام المقترحة والأرصدة قبل
               الاعتماد.
@@ -592,7 +655,24 @@ function App() {
                 let f = e.target.files[0];
                 preview(null);
                 choose({});
-                if (f) run(async () => preview(await api("preview", f)));
+                correct({});
+                e.target.value = "";
+                if (f)
+                  run(async () => {
+                    const values = Object.entries(mapping)
+                      .filter(([k, v]) => v.trim())
+                      .map(([k, v]) => [v.trim(), k]);
+                    const names = Object.fromEntries(values);
+                    if (Object.keys(names).length !== values.length)
+                      throw Error("عناوين مكررة");
+                    preview(
+                      await api(
+                        "preview?mapping=" +
+                          encodeURIComponent(JSON.stringify(names)),
+                        f,
+                      ),
+                    );
+                  });
               }}
             />
             {job && (
@@ -628,12 +708,43 @@ function App() {
                               {x.code} {x.name}
                             </td>
                             <td>
-                              {x.category}
-                              {row.suggested ? " (اقتراح)" : ""}
+                              {["ready", "conflict"].includes(row.status) ? (
+                                <input
+                                  aria-label={"قسم " + row.source}
+                                  maxLength={80}
+                                  value={categories[n] ?? x.category}
+                                  onChange={(e) =>
+                                    correct({
+                                      ...categories,
+                                      [n]: e.target.value,
+                                    })
+                                  }
+                                />
+                              ) : (
+                                x.category
+                              )}
+                              {row.suggested === "shop"
+                                ? " (من اختيارات المحل)"
+                                : row.suggested === "local_model"
+                                  ? " (اقتراح الموديل)"
+                                  : row.suggested
+                                    ? " (اقتراح)"
+                                    : ""}
                             </td>
                             <td>{x.qty ?? "رصيد مجهول"}</td>
-                            <td>{x.price || "سعر مجهول"}</td>
-                            <td>{row.status}</td>
+                            <td>بيع {x.price || "غير مسجل"}</td>
+                            <td>تكلفة {x.cost || "غير مسجلة"}</td>
+                            <td>
+                              {
+                                {
+                                  ready: "جاهز",
+                                  existing: "مسجل",
+                                  conflict: "تعارض",
+                                  invalid: "غير صالح",
+                                  duplicate: "مكرر",
+                                }[row.status]
+                              }
+                            </td>
                           </tr>
                         );
                       })}
@@ -767,6 +878,32 @@ function App() {
                 <div className="row" key={x.id}>
                   <p>
                     {x.login || x.name} · {x.role || "جهاز"}
+                    {x.expires && (
+                      <>
+                        <br />
+                        <small>
+                          {me.branches.find((v) => v.id === x.branch)?.name} ·
+                          ينتهي {fmt(x.expires)}
+                          <br />
+                          {x.seen
+                            ? "آخر تواصل " + fmt(x.seen)
+                            : "بانتظار أول مزامنة"}
+                          {x.cursor != null && (
+                            <>
+                              <br />
+                              آخر موضع أبلغ عنه الجهاز {x.cursor} من{" "}
+                              {data.sequence} في سجل المحل
+                            </>
+                          )}
+                          {!!x.last_conflicts && (
+                            <>
+                              <br />
+                              تعارضات آخر دفعة مرسلة للمراجعة {x.last_conflicts}
+                            </>
+                          )}
+                        </small>
+                      </>
+                    )}
                   </p>
                   {x.active && x.role !== "owner" ? (
                     <button
@@ -848,6 +985,7 @@ function App() {
                             {},
                           ),
                         );
+                      reload((v) => v + 1);
                     })
                   }
                 >

@@ -13,7 +13,7 @@
 ![Arabic](https://img.shields.io/badge/Arabic-RTL-08786E?style=flat-square)
 ![Status](https://img.shields.io/badge/Status-Development%20Preview-D97706?style=flat-square)
 
-[Features](#features) · [Workflow](#workflow) · [Architecture](#architecture) · [Development](docs/DEVELOPMENT.md)
+[Features](#features) · [Workflow](#workflow) · [Architecture](#architecture) · [Development](docs/DEVELOPMENT.md) · [Web preview and sync lab](docs/HYBRID.md)
 
 </div>
 

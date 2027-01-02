@@ -51,7 +51,7 @@ def suggest(rows):
     batch = {
         str(i): r["item"]["name"]
         for i, r in enumerate(rows)
-        if r.get("suggested")
+        if r.get("suggested") is True
         and r["status"] == "ready"
         and r["item"]["category"] in ("غير مصنف", "قطع متنوعة")
     }

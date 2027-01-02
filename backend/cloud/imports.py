@@ -150,6 +150,7 @@ class Approval(Strict):
     confirm: Literal[True]
     skip: list[int] = []
     include: list[int] = []
+    categories: dict[int, str] = {}
 
 
 def summary(i, rows, start=0):
@@ -165,6 +166,15 @@ def summary(i, rows, start=0):
 
 
 def routes(api, user):
+    @api.get("/v1/imports")
+    def pending(r: Request):
+        with user(r) as (c, u):
+            permit(u, "owner", "manager")
+            return c.execute(
+                "select id,created,jsonb_array_length(rows) as total from imports where actor=%s and approved is null order by created desc limit 10",
+                (u["id"],),
+            ).fetchall()
+
     @api.post("/v1/preview")
     async def preview(r: Request, mapping: str = "{}"):
         raw = await r.body()
@@ -199,6 +209,16 @@ def routes(api, user):
                             x["status"] = "existing"
                 from .models import suggest
 
+                learned = {
+                    r["label"]: r["category"]
+                    for r in c.execute("select label,category from category_feedback")
+                }
+                for row in rows:
+                    if row.get("suggested"):
+                        learned_category = learned.get(norm(row["item"]["name"]))
+                        if learned_category:
+                            row["item"]["category"] = learned_category
+                            row["suggested"] = "shop"
                 suggest(rows)
                 i = uuid4()
                 c.execute(
@@ -245,6 +265,14 @@ def routes(api, user):
             balances = []
             for j, a in chosen:
                 p = Product(**a["item"])
+                if j in x.categories:
+                    p.category = x.categories[j].strip()
+                    require(0 < len(p.category) <= 80, "راجع القسم")
+                    if norm(p.name):
+                        c.execute(
+                            "insert into category_feedback(shop,label,category) values(%s,%s,%s) on conflict(shop,label) do update set category=excluded.category",
+                            (u["shop"], norm(p.name), p.category),
+                        )
                 k = canonical_code(p.code) if p.code else (norm(p.name), norm(p.brand))
                 require(k not in known, "تعارض مع صنف موجود أو اختيار متكرر", 409)
                 known.add(k)
