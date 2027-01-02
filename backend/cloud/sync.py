@@ -1,7 +1,7 @@
 """Opt-in replication for paired devices. Cursor pages use committed shop order."""
 
 from uuid import UUID, uuid4
-import secrets
+import os, secrets
 from pydantic import Field
 from fastapi import Request, HTTPException
 from psycopg.errors import UniqueViolation
@@ -22,6 +22,9 @@ def routes(api, user):
             lock(c, u)
             unlinked(c)
             branch(c, b)
+            require(
+                counter or os.getenv("STOCK_SIGNUP") != "invite", "التجربة تدعم كاشير واحد فقط", 409
+            )
             if counter:
                 require(
                     not c.execute("select 1 from devices where active").fetchone()

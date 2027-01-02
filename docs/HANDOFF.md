@@ -1,5 +1,15 @@
 # Stocklith • feat/counter-authority
-## 2 January 2027, Cairo · batch 2 · staged worker
+
+## 2 January 2027, Cairo · batch 3 · private web lab
+
+Starts at f023d01 on feat/counter-authority. apps/web/main.jsx now shows waiting, in-progress, rejected, cancelled and issued states with the linked receipt number, and only offers supported commands after explicit single-counter assignment. Disposable enrollment only. An owner can assign one blank lab device and cannot switch the writer back by revoking it. Signup is disabled by default, the hosted lab requires a synthetic owner email and a single-use invitation. backend/cloud/{app,domain,sync}.py and schema.sql add invitation redemption in the account transaction, plus API-only serving. Static packaging in scripts/stage_web.py uses an allowlist. Do not deploy to a real shop.
+
+Linux 3.12 / PostgreSQL 16.2 / Chromium. Both builds, lint, typecheck, Ruff, mypy, npm test (19/19) passed. python scripts/check_hybrid.py --browser --counter-vision "$vision" passed 30 cases, two dependency warnings. Browser passed enrollment, CSV correction, dashboard, mobile sizing, pending sale, reload and cancellation. Temporary desktop recovery and PostgreSQL dump/restore passed. Exact warm lookup p95 for 12k and 50k rows was 35.52 and 68.52 ms locally. No concurrent performance claim. No Windows hardware, printer, actual phones or live customers tested.
+
+Personal [lab](https://stocklith-lab-53612.vercel.app) only. Vercel deployment dpl_CHvdr6bbhb4TmuaFbYxJmEJBCp1T uses the dedicated lab project's default alias (provider target production), separate empty Neon stocklith-hybrid-lab, restricted runtime role, additive DDL. /health, /ready and login screen verified over HTTPS. Synthetic sign-up, logout/login, pairing, empty staged counter pulling stock, offline sale, pending request and reconciliation confirmed online. Real registration closed. Render connection unavailable. No changes to the owner's separate staging database or any production application. Rollback freezes new requests, preserves ledger and pending queue, then restores a compatible lab snapshot. Never revert to a two-writer build on the linked database.
+
+CPU Ollama smoke with backend.cloud.models.infer, no cloud fallback. Two Egyptian queries kept the search qualifiers but also filler words. For فلتر زيت, تيل فرامل, بوجيهات with expected الفلاتر, الفرامل, الموتور the rules matched 3/3, qwen3.5:2b 1/3 in 4.83s and qwen3.5:4b 2/3 in 7.03s after loading. Tiny sample, no new model enabled. AI Studio required Google sign-in. No Gemini free project verified or key used. Remaining work includes independent model evaluation, durable cross-process throttles, mixed employee identity, per-action permissions, recovery generations and hardware gates. Next, include current counter freshness and complete the two-shop checks.
+
 
 Starting at 74ba278 on feat/counter-authority ([Windows CI passed](https://github.com/mostafa0155130120-dotcom/stocklith/actions/runs/53344507583)). backend/edge/bridge.py and requests.py now drain local movements before claiming one request and stamp the source command, device and actor on the committed movement. A lost acknowledgement is recovered from the journal. Only a staged testdata instance is accepted. No desktop installation changes. Rollback follows ADR 002.
 

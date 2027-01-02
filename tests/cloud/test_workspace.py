@@ -628,3 +628,46 @@ def test_counter_last_unit():
     assert a.post("/v1/devices?name=two&counter=true&b=" + a.b, json={}).status_code == 409
     assert a.post("/v1/commands", json=dict(web, lines=[line(product, 2)])).status_code == 409
     assert a.post("/v1/commands", json=web).json()["status"] == "waiting"
+
+
+def test_invite_redeemed_once(monkeypatch):
+    from backend.cloud.store import digest
+
+    code = uid()
+    monkeypatch.setenv("STOCK_SIGNUP", "invite")
+    monkeypatch.setenv("STOCK_INVITES", digest(code))
+    a = client()
+    x = dict(login=uid() + "@example.invalid", password=uid(), shop="lab")
+    assert a.post("/v1/signup", json=x).status_code == 403
+    assert a.post("/v1/signup", json=dict(x, invitation=code)).status_code == 200
+    assert (
+        client()
+        .post("/v1/signup", json=dict(x, login=uid() + "@example.invalid", invitation=code))
+        .status_code
+        == 409
+    )
+    b = a.get("/v1/me").json()["branches"][0]["id"]
+    assert a.post("/v1/devices?name=legacy&b=" + b, json={}).status_code == 409
+
+
+def test_pending_permissions_and_cancel():
+    a, other = account(), account()
+    x = add(a)
+    login = dict(login=uid(), password=uid())
+    member = a.post("/v1/staff", json=dict(login, role="seller")).json()
+    s = client()
+    s.post("/v1/login", json=login).raise_for_status()
+    s.b = a.b
+    pair = a.post("/v1/devices?name=qa&counter=true&b=" + a.b, json={}).json()
+    d = client()
+    d.headers.update({"authorization": "Bearer " + pair["token"], "x-shop": pair["shop"]})
+    req = send(s, "sale", lines=[line(x, 1)]).json()["command"]
+    url = "/v1/requests/" + req + "/cancel"
+    assert other.get("/v1/requests").json() == []
+    assert other.post(url, json={}).status_code == 409
+    assert s.post(url, json={}).json()["status"] == "cancelled"
+    assert send(s, "sale", lines=[line(x, 2)]).status_code == 202
+    a.post("/v1/revoke/" + member["id"], json={}).raise_for_status()
+    assert d.post("/v1/sync/next", json={}).json() == {}
+    assert [q["status"] for q in a.get("/v1/requests").json()] == ["rejected", "cancelled"]
+    assert a.get("/v1/products?b=" + a.b).json()[0]["qty"] == 5

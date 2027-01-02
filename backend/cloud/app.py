@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4, UUID
 from collections import defaultdict, deque
-import os, time, secrets, hmac, threading
+import re, shutil, os, time, secrets, hmac, threading
 from fastapi import FastAPI, Request, Response, HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -131,14 +131,45 @@ def create_app():
     def health():
         return {"status": "ok"}
 
+    @api.get("/v1/config")
+    def config():
+        return dict(
+            signup=os.getenv("STOCK_SIGNUP", "closed"),
+            ocr=bool(shutil.which("tesseract")),
+            max_mb=4 if os.getenv("STOCK_API_ONLY") else 8,
+        )
+
     @api.post("/v1/signup")
     def signup(x: Signup, res: Response):
-        require(os.getenv("STOCK_SIGNUP") == "open", "التسجيل مقفول حاليًا", 403)
+        mode = os.getenv("STOCK_SIGNUP")
+        require(mode in ("invite", "open"), "التسجيل مقفول حاليًا", 403)
+        key = digest(x.invitation.strip())
+        if mode == "invite":
+            require(
+                x.invitation.strip()
+                and any(
+                    hmac.compare_digest(key, h) for h in os.getenv("STOCK_INVITES", "").split(",")
+                ),
+                "راجع دعوة التجربة",
+                403,
+            )
+            require(re.fullmatch(r"[^@\s]+@[^@\s]+[.][^@\s]+", x.login), "اكتب بريد المالك", 422)
         with db() as c:
             require(x.shop.strip())
             s, i = uuid4(), uuid4()
             scope(c, s)
             c.execute("insert into shops(id,name) values(%s,%s)", (s, x.shop))
+            if mode == "invite":
+                require(
+                    one(
+                        c,
+                        "insert into redeemed(digest,shop) values(%s,%s) on conflict do nothing returning shop",
+                        key,
+                        s,
+                    ),
+                    "الدعوة مستخدمة",
+                    409,
+                )
             c.execute(
                 "insert into users values(%s,%s,%s,%s,'owner',true)",
                 (i, s, x.login.casefold(), password(x.password)),
@@ -326,6 +357,8 @@ def create_app():
     sync(api, user)
     authority.routes(api, user)
     intelligence(api, user)
+    if os.getenv("STOCK_API_ONLY"):
+        return api
     api.mount(
         "/", StaticFiles(directory=Path(__file__).resolve().parents[2] / "apps/web", html=True)
     )

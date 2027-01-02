@@ -1,6 +1,7 @@
 -- Provision a dedicated schema named stock. Run migrations as a separate owner.
 SET search_path=stock;
 CREATE TABLE IF NOT EXISTS shops(id uuid PRIMARY KEY, name text NOT NULL, seq bigint NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS redeemed(digest text PRIMARY KEY, shop uuid REFERENCES shops, used timestamptz DEFAULT now());
 CREATE TABLE IF NOT EXISTS users(id uuid PRIMARY KEY, shop uuid REFERENCES shops, login text UNIQUE NOT NULL, password text NOT NULL, role text CHECK(role IN ('owner','manager','seller','viewer')), active boolean DEFAULT true);
 CREATE TABLE IF NOT EXISTS sessions(token text PRIMARY KEY, uid uuid REFERENCES users, expires timestamptz NOT NULL);
 CREATE TABLE IF NOT EXISTS branches(shop uuid REFERENCES shops,id uuid,name text NOT NULL,PRIMARY KEY(shop,id),UNIQUE(shop,name));

@@ -52,9 +52,12 @@ const fmt = (d) =>
     timeStyle: "short",
   });
 const id = () => crypto.randomUUID();
-let account;
+let account,
+  uploadLimit = 4000000;
 async function api(path, body) {
   const raw = body instanceof File;
+  if (raw && body.size > uploadLimit)
+    throw Error("أقصى حجم للملف " + uploadLimit / 1000000 + " ميجابايت");
   const headers = account ? { "X-Stock-Account": account } : {};
   let r = await fetch(
     "/v1/" + path,
@@ -97,12 +100,92 @@ function form(e) {
   e.preventDefault();
   return Object.fromEntries(new FormData(e.currentTarget));
 }
-function Login({ run, busy }) {
+const statusNames = {
+  waiting: "بانتظار الكاشير",
+  executing: "قيد التنفيذ",
+  confirmed: "تم الاعتماد",
+  rejected: "مرفوض",
+  cancelled: "ملغي",
+};
+function Requests({ run, refresh, reload, busy }) {
+  const [rows, update] = state([]),
+    [failed, fail] = state(false),
+    [skip, more] = state(0);
+  effect(() => {
+    let closed = false,
+      timer;
+    async function fetchRequests() {
+      try {
+        if (!document.hidden) {
+          const items = await api("requests?offset=" + skip);
+          if (!closed) {
+            update(items);
+            fail(false);
+          }
+        }
+      } catch {
+        if (!closed) fail(true);
+      }
+      if (!closed) timer = setTimeout(fetchRequests, 15000);
+    }
+    fetchRequests();
+    return () => {
+      closed = true;
+      clearTimeout(timer);
+    };
+  }, [refresh, skip]);
+  return (
+    <section className="panel" aria-label="طلبات الكاشير">
+      <b>طلبات الكاشير</b>
+      <p>الرصيد من آخر مزامنة. الطلب المعلّق لا يحجز الكمية ولا يصدر إيصالًا.</p>
+      {failed && (
+        <p role="alert">تعذّر تحديث الطلبات. راجع حالة الطلب قبل تكراره.</p>
+      )}
+      <div aria-live="polite">
+        {rows.map((x) => (
+          <div key={x.command} className="row">
+            <small>
+              {labels[x.kind]} · {x.command.slice(0, 8)} · {fmt(x.created)}
+            </small>
+            <b>{statusNames[x.status]}</b>
+            {x.reason && <span>{x.reason}</span>}
+            {x.seq && (
+              <span>
+                إيصال #{x.seq} {x.total != null && money(Number(x.total))}
+              </span>
+            )}
+            {x.status === "waiting" && (
+              <button
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    await api("requests/" + x.command + "/cancel", {});
+                    reload((v) => v + 1);
+                  })
+                }
+              >
+                إلغاء الطلب
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+      {skip > 0 && <button onClick={() => more(skip - 50)}>الأحدث</button>}
+      {rows.length === 50 && (
+        <button onClick={() => more(skip + 50)}>الأقدم</button>
+      )}
+    </section>
+  );
+}
+function Login({ run, busy, config }) {
   let [signup, toggle] = state(false);
   return (
     <div className="login">
       <Brand />
       <h1>{signup ? "افتح مساحة لمحلك" : "تسجيل الدخول"}</h1>
+      {config.signup === "invite" && (
+        <p>معمل تجريبي خاص. استخدم بيانات وهمية فقط.</p>
+      )}
       <form
         className="forms"
         onSubmit={(e) => {
@@ -114,7 +197,26 @@ function Login({ run, busy }) {
         }}
       >
         {signup && <Field label="اسم المحل" name="shop" required />}
-        <Field name="login" label="اسم المستخدم" minLength="3" required />
+        {signup && config.signup === "invite" && (
+          <Field
+            name="invitation"
+            type="password"
+            label="دعوة التجربة"
+            autoComplete="off"
+            required
+          />
+        )}
+        <Field
+          name="login"
+          label={
+            signup && config.signup === "invite"
+              ? "بريد المالك التجريبي"
+              : "اسم المستخدم أو البريد"
+          }
+          type={signup && config.signup === "invite" ? "email" : "text"}
+          minLength="3"
+          required
+        />
         <Field
           name="password"
           type="password"
@@ -126,9 +228,11 @@ function Login({ run, busy }) {
         <button className="primary" disabled={busy}>
           {signup ? "إنشاء الحساب" : "دخول"}
         </button>
-        <button type="button" onClick={() => toggle(!signup)}>
-          {signup ? "عندي حساب" : "إنشاء حساب لمحل جديد"}
-        </button>
+        {["invite", "open"].includes(config.signup) && (
+          <button type="button" onClick={() => toggle(!signup)}>
+            {signup ? "عندي حساب" : "إنشاء حساب لمحل جديد"}
+          </button>
+        )}
       </form>
     </div>
   );
@@ -152,6 +256,15 @@ function App() {
     [pair, token] = state(null),
     [refresh, reload] = state(0);
   const [ocr, readText] = state("");
+  const [config, configure] = state({});
+  effect(() => {
+    api("config")
+      .then((c) => {
+        uploadLimit = c.max_mb * 1000000;
+        configure(c);
+      })
+      .catch(() => err("تعذر تحميل إعدادات التسجيل"));
+  }, []);
   const manager = ["manager", "owner"].includes(me?.role),
     owner = me?.role === "owner";
   async function run(fn) {
@@ -233,7 +346,11 @@ function App() {
     return (
       <>
         {notice}
-        {me === false ? <Login {...{ run, busy }} /> : <p>جاري الاتصال…</p>}
+        {me === false ? (
+          <Login {...{ run, busy, config }} />
+        ) : (
+          <p>جاري الاتصال…</p>
+        )}
       </>
     );
   function nav(i) {
@@ -272,7 +389,10 @@ function App() {
     }
     run(async () => {
       const receipt = await api("commands", cmd);
-      open({ receipt });
+      if (receipt.status) {
+        set((m) => ({ ...m, counter: true }));
+        open(null);
+      } else open({ receipt });
       reload((v) => v + 1);
     });
   }
@@ -390,6 +510,7 @@ function App() {
           {pages.map(
             ([name, Icon], i) =>
               (i !== 5 || owner) &&
+              (i !== 2 || !me.counter) &&
               (![0, 2, 3].includes(i) || manager) && (
                 <button
                   key={i}
@@ -445,9 +566,13 @@ function App() {
           </div>
         </header>
         {notice}
+        {config.signup === "invite" && (
+          <small>بيئة تجربة فقط · ممنوع إدخال بيانات حقيقية</small>
+        )}
+        {me.counter && <Requests {...{ run, refresh, reload, busy }} />}
         <div className="row">
           <h1>{pages[page][0]}</h1>
-          {manager && page < 2 && (
+          {manager && !me.counter && page < 2 && (
             <div className="tools">
               <button onClick={() => nav(2)}>
                 <Upload />
@@ -606,33 +731,39 @@ function App() {
         )}
         {page === 2 && (
           <section className="panel">
-            <details>
-              <summary>قراءة صورة فاتورة للمراجعة</summary>
-              <input
-                type="file"
-                accept="image/png,image/jpeg"
-                onChange={(e) => {
-                  let f = e.target.files[0];
-                  readText("");
-                  if (f)
-                    run(async () =>
-                      readText((await api("ocr", f)).draft || "لم نستخرج نصًا"),
-                    );
-                }}
-              />
-              {ocr && (
-                <label>
-                  مسودة قابلة للتصحيح. راجع الأسماء والأرقام قبل تسجيل التوريد
-                  يدويًا.
-                  <textarea
-                    dir="auto"
-                    rows={8}
-                    value={ocr}
-                    onChange={(e) => readText(e.target.value)}
-                  />
-                </label>
-              )}
-            </details>
+            {config.ocr ? (
+              <details>
+                <summary>قراءة صورة فاتورة للمراجعة</summary>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg"
+                  onChange={(e) => {
+                    let f = e.target.files[0];
+                    readText("");
+                    if (f)
+                      run(async () =>
+                        readText(
+                          (await api("ocr", f)).draft || "لم نستخرج نصًا",
+                        ),
+                      );
+                  }}
+                />
+                {ocr && (
+                  <label>
+                    مسودة قابلة للتصحيح. راجع الأسماء والأرقام قبل تسجيل التوريد
+                    يدويًا.
+                    <textarea
+                      dir="auto"
+                      rows={8}
+                      value={ocr}
+                      onChange={(e) => readText(e.target.value)}
+                    />
+                  </label>
+                )}
+              </details>
+            ) : (
+              <small>قراءة الصور غير متاحة هنا. استخدم CSV أو Excel.</small>
+            )}
             <hr />
             {!job && Array.isArray(data) && data.length > 0 && (
               <details>
@@ -1062,46 +1193,74 @@ function App() {
               </form>
             </section>
             <section className="panel">
-              <h2>إدارة الفروع والربط</h2>
+              <h2>إدارة الربط</h2>
               <div className="tools">
-                <button
-                  onClick={() =>
-                    run(async () => {
-                      let name = prompt("اسم الفرع");
-                      if (name) {
-                        await api(
-                          "branches?name=" + encodeURIComponent(name),
+                {!me.counter && me.branches.length === 1 && (
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      run(async () => {
+                        if (
+                          !confirm(
+                            "ربط كاشير معمل فارغ فقط. هيتوقف إصدار الإيصالات من الويب للمحل ده، حتى لو الجهاز اتوقف. متأكد؟",
+                          )
+                        )
+                          return;
+                        let paired = await api(
+                          "devices?counter=true&name=Lab&b=" + b,
                           {},
                         );
-                        location.reload();
+                        token(paired);
+                        set((m) => ({ ...m, counter: true }));
+                        reload((v) => v + 1);
+                      })
+                    }
+                  >
+                    تخصيص كاشير التجربة
+                  </button>
+                )}
+                {!me.counter && config.signup === "open" && (
+                  <>
+                    <button
+                      onClick={() =>
+                        run(async () => {
+                          let name = prompt("اسم الفرع");
+                          if (name) {
+                            await api(
+                              "branches?name=" + encodeURIComponent(name),
+                              {},
+                            );
+                            location.reload();
+                          }
+                        })
                       }
-                    })
-                  }
-                >
-                  فرع جديد
-                </button>
-                <button
-                  onClick={() =>
-                    run(async () => {
-                      let name = prompt(
-                        "اسم الجهاز الموثوق. صلاحية الربط ٣٠ يومًا",
-                      );
-                      if (name)
-                        token(
-                          await api(
-                            "devices?b=" +
-                              b +
-                              "&name=" +
-                              encodeURIComponent(name),
-                            {},
-                          ),
-                        );
-                      reload((v) => v + 1);
-                    })
-                  }
-                >
-                  ربط جهاز بصلاحية الإدارة
-                </button>
+                    >
+                      فرع جديد
+                    </button>
+                    <button
+                      onClick={() =>
+                        run(async () => {
+                          let name = prompt(
+                            "اسم الجهاز الموثوق. صلاحية الربط ٣٠ يومًا",
+                          );
+                          if (name)
+                            token(
+                              await api(
+                                "devices?b=" +
+                                  b +
+                                  "&name=" +
+                                  encodeURIComponent(name),
+                                {},
+                              ),
+                            );
+                          reload((v) => v + 1);
+                        })
+                      }
+                    >
+                      ربط جهاز بصلاحية الإدارة
+                    </button>
+                  </>
+                )}
                 <a href="/v1/export" download="stocklith-export.json">
                   تصدير بيانات النشاط
                 </a>
@@ -1206,11 +1365,17 @@ function App() {
                             "transfer",
                             "alias",
                             "category",
-                          ].map((k) => (
-                            <option key={k} value={k}>
-                              {labels[k]}
-                            </option>
-                          ))}
+                          ]
+                            .filter(
+                              (k) =>
+                                !me.counter ||
+                                !["transfer", "alias", "category"].includes(k),
+                            )
+                            .map((k) => (
+                              <option key={k} value={k}>
+                                {labels[k]}
+                              </option>
+                            ))}
                         </select>
                       )}
                       {!["alias", "price", "category"].includes(modal.kind) && (
@@ -1271,7 +1436,7 @@ function App() {
                     </>
                   )}
                   <button className="primary" disabled={busy}>
-                    تأكيد {labels[modal.kind]}
+                    {me.counter ? "إرسال طلب" : "تأكيد"} {labels[modal.kind]}
                   </button>
                 </form>
               )}
